@@ -1,7 +1,16 @@
 #!/bin/sh
 
-# This scripts invokes the chroot for freshports and works off the Makefile
-# see also test-master-port.pl which queries the database.
+# This script runs make -V MASTER_PORT inside the freshports jail, on its
+# ports tree, and mails if the answer is not the one we expect.
+# See also test-master-port.pl, which checks the value in the database.
+#
+# Commit processing runs git checkout on that same tree, once per commit.
+# A make run during a checkout can find files missing (GitHub
+# dlangille/freshports#21), so this script is not run straight from periodic.
+# periodic/hourly/120.fp_test_master_port_make raises TESTMASTERPORTFLAG and
+# JOBWAITINGFLAG; fp-daemon then runs job-waiting.pl between commits, and
+# job-waiting.pl runs this script.  job-waiting.pl keeps rerunning a job
+# while its flag exists, so every way out of here removes the flag.
 
 if [ ! -f config.sh ]
 then
@@ -11,8 +20,13 @@ fi
 
 . config.sh
 
+# config.sh files written before this flag existed do not set it.
+# Same path as $FreshPorts::Config::TestMasterPortFlag in config.pm.
+TESTMASTERPORTFLAG=${TESTMASTERPORTFLAG:-${BASEDIR}/signals/test_master_port}
+
 if [ $OFFLINE = 1 ]
 then
+	rm -f ${TESTMASTERPORTFLAG}
 	exit 0
 fi
 
@@ -26,3 +40,5 @@ if [ "${MASTER_PORT}X" != "${MASTER}X" ]
 then
 	echo "make -V MASTER_PORT on sysutils/bacula15-client does not give '${MASTER}'\nInstead, it gives '${MASTER_PORT}'." | mail -s "FAILED: MASTER_PORT" ${ADMINEMAIL}
 fi
+
+rm -f ${TESTMASTERPORTFLAG}

@@ -37,6 +37,18 @@ my %Jobs_ingress = (
 	$FreshPorts::Config::CheckGit                 => 'check_git.sh',
 	);
 
+#
+# test-master-port.sh runs make on the jail's ports tree, which commit
+# processing changes with git checkout; run from here, it never overlaps one.
+# config.pm files written before TestMasterPortFlag existed do not set it,
+# hence the default.
+#
+# no warnings 'once': -w would otherwise warn "used only once" where config.pm
+# does not set it.
+#
+my $TestMasterPortFlag = do { no warnings 'once'; $FreshPorts::Config::TestMasterPortFlag }
+                      // $FreshPorts::Config::BaseDir . '/signals/test_master_port';
+
 my %Jobs_freshports = (
 	$FreshPorts::Config::MovedFileFlag            => 'process_moved.sh',
 	$FreshPorts::Config::NewReposReadyForImport   => 'import_packagesite.py',
@@ -44,6 +56,7 @@ my %Jobs_freshports = (
 	$FreshPorts::Config::RefreshFromIndexFlag     => 'refresh-from-index.sh',
 	$FreshPorts::Config::VuXMLFileFlag            => 'process_vuxml.sh',
 	$FreshPorts::Config::CheckPortsCategoriesFlag => 'missing-port-categories.sh',
+	$TestMasterPortFlag                           => 'test-master-port.sh',
 	);
 
 FreshPorts::Utilities::Report('notice', "starting $0");

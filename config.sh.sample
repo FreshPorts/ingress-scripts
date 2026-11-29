@@ -146,6 +146,12 @@ REFRESH_FROM_INDEX_MAX=50
 
 CHECKPORTSCATEGORIESFILE="${BASEDIR}/signals/check_port_categories"
 
+# periodic/hourly/120.fp_test_master_port_make raises this so that
+# job-waiting.pl runs test-master-port.sh between commits, never while commit
+# processing is running git checkout on the jail's ports tree.  Same path as
+# $FreshPorts::Config::TestMasterPortFlag in config.pm.
+TESTMASTERPORTFLAG="${BASEDIR}/signals/test_master_port"
+
 VUXMLFLAGFILE="${BASEDIR}/signals/vuxml"
 VUXMLMUTEX="${BASEDIR}/signals/vuxml_mutex"
 WWWENPORTSCATEGORIES="${BASEDIR}/signals/www.en.ports.categories"
