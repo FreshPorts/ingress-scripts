@@ -88,7 +88,21 @@ fi
 # as if the ports tree had no categories.  Search . instead, and fail
 # when nothing is found.
 #
-CATEGORIES=$(/usr/bin/find -s . -mindepth 1 -maxdepth 1 -type d -name '[a-z]*' | /usr/bin/sed 's|^\./||' | /usr/bin/xargs)
+# distfiles and packages are skipped.  They are not in the ports
+# repository: they are where the ports framework stores downloaded
+# source tarballs and built packages by default (DISTDIR and PACKAGES in
+# Mk/bsd.port.mk), so a ports tree on disk can have them even though no
+# commit ever touches them.  Without this, the local distfiles/ directory
+# in the ingress jail's ports tree was listed as a category, and
+# verifyport.pm would create a category for a name on this list.
+#
+# Listing only the directories git tracks (git ls-tree -d HEAD) would
+# drop every untracked directory, but the jail's ports tree is owned by
+# root and this script runs as the ingress user, so git refuses it as a
+# repository with "dubious ownership" unless safe.directory is set.
+#
+CATEGORIES=$(/usr/bin/find -s . -mindepth 1 -maxdepth 1 -type d -name '[a-z]*' \
+	! -name distfiles ! -name packages | /usr/bin/sed 's|^\./||' | /usr/bin/xargs)
 
 if [ -z "${CATEGORIES}" ]
 then
