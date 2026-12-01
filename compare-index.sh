@@ -27,7 +27,7 @@
 #
 #   rm ${SPOOLINGDIR}/compare-index.md5
 #
-# Writes four files to OUTDIR, one port per line:
+# Writes five files to OUTDIR, one port per line:
 #
 #   refresh.txt             the version goes up: FreshPorts trails the INDEX,
 #                           so refresh these
@@ -35,6 +35,12 @@
 #                           tree, so refreshing would change nothing
 #   not-in-index.txt        in FreshPorts, absent from the INDEX
 #   not-in-freshports.txt   in the INDEX, absent from FreshPorts
+#   stale-depends.txt       FreshPorts says the port depends on something the
+#                           INDEX says it no longer needs.  Reported only:
+#                           see STALE DEPENDENCIES below.
+#
+# and stale-depends-detail.txt beside it: each of those ports, a tab, and the
+# dependencies the INDEX no longer has, space separated.
 #
 # Which way a version moved is decided by pkg version -t, which knows ports
 # version ordering; the query can only compare for equality.  See
@@ -51,6 +57,33 @@
 # py311-foo and py312-foo are the same port at the same version.  An
 # OSVERSION spliced into a version is ignored too, since it says more about
 # the machine than the port.
+#
+# STALE DEPENDENCIES
+#
+# A port's dependencies are worked out when FreshPorts refreshes it, and like
+# the version they can change without a commit to the port: a change to
+# DEFAULT_VERSIONS in Mk/bsd.default-versions.mk moves every port using perl
+# from lang/perl5.40 to lang/perl5.42 at once (FreshPorts/freshports#47).
+# The version usually stays put, so the comparison above does not see it.
+#
+# So the dependencies are compared too.  FreshPorts' side is
+# port_dependencies, everything but test dependencies, which the INDEX does
+# not carry.  The INDEX side is the dependency fields of the INDEX, which
+# make index has already expanded: they hold everything a port needs,
+# directly or through another port.  A port is listed when FreshPorts has it
+# depending on a port which appears nowhere in that expanded list.  That
+# catches a dependency dropped or replaced -- the perl5.40 above -- but not
+# one newly added; when a default version moves the old one is always
+# dropped, so the port is still caught.
+#
+# The list is only written and logged, not refreshed.  Some ports are listed
+# however often they are refreshed, because the refresh and make index do
+# not agree on them: in November 2026 that was 83 ports flagged only for
+# lang/gcc14, devel/llvm19 or devel/binutils (java/openjdk*,
+# lang/spidermonkey*, the GNUstep ports).  Those alone would put refresh.txt
+# over REFRESH_FROM_INDEX_MAX every night.  To refresh the list by hand:
+#
+#   refresh-listed-ports.pl ${SPOOLINGDIR}/stale-depends.txt
 #
 # The INDEX is built in the index jail rather than in the freshports one:
 # make index needs perl, and the freshports jail has no packages installed.
@@ -200,7 +233,12 @@ out=$(mktemp    ${SPOOLINGDIR}/compare-index-out.XXXXXX)    || exit 1
 loaded=$(mktemp ${SPOOLINGDIR}/compare-index-loaded.XXXXXX) || exit 1
 reasons=$(mktemp ${SPOOLINGDIR}/compare-index-reasons.XXXXXX) || exit 1
 
-trap "rm -f $tsv $out $loaded $reasons" EXIT
+# the INDEX's dependencies going in, and the ports found stale coming out
+depends=$(mktemp       ${SPOOLINGDIR}/compare-index-depends.XXXXXX)       || exit 1
+depends_loaded=$(mktemp ${SPOOLINGDIR}/compare-index-depends-loaded.XXXXXX) || exit 1
+stale=$(mktemp         ${SPOOLINGDIR}/compare-index-stale.XXXXXX)         || exit 1
+
+trap "rm -f $tsv $out $loaded $reasons $depends $depends_loaded $stale" EXIT
 
 # ^C or a kill: leave, and fail.  Removing the files is the EXIT trap's job.
 # A trap which only removed them would let sh carry on to the next command
@@ -321,7 +359,7 @@ else
 	info "INDEX changed, processing"
 fi
 
-if ! ${SCRIPTDIR}/index_pkgversions.py -i $INDEX -o $tsv
+if ! ${SCRIPTDIR}/index_pkgversions.py -i $INDEX -o $tsv -d $depends
 then
 	fatal "could not parse $INDEX"
 fi
@@ -332,6 +370,10 @@ then
 fi
 
 info "$(wc -l < $tsv | tr -d ' ') packages read from the INDEX"
+
+# Not fatal when empty: an INDEX in which nothing depends on anything is
+# unlikely, but it is not malformed.
+info "$(wc -l < $depends | tr -d ' ') dependencies read from the INDEX"
 
 #
 # The whole comparison runs in one psql session, so index_ports can be a TEMP
@@ -469,6 +511,67 @@ SELECT COALESCE(fp.origin, o.origin) AS origin,
  ORDER BY bucket, origin;
 
 \copy (SELECT * FROM comparison) TO '$out'
+
+--
+-- The dependencies, for STALE DEPENDENCIES at the top of this script.
+-- origin, depends_origin: archivers/R-cran-zip needs lang/gcc14.
+--
+CREATE TEMP TABLE index_depends (
+    origin         text NOT NULL,
+    depends_origin text NOT NULL
+);
+
+\copy index_depends (origin, depends_origin) FROM '$depends'
+
+\copy (SELECT count(*) FROM index_depends) TO '$depends_loaded'
+
+-- the pair is all the NOT EXISTS below asks for, so it is answered from
+-- the index alone; VACUUM for the same reason as index_ports above
+CREATE INDEX ON index_depends (origin, depends_origin);
+
+VACUUM ANALYZE index_depends;
+
+--
+-- One row per stale port: the port, then the ports FreshPorts has it
+-- depending on which the INDEX does not, space separated.
+--
+-- Only ports in the INDEX: one absent from it is in not-in-index already,
+-- and there is nothing to compare its dependencies with.  Both ends of a
+-- dependency are picked out on head, as the comparison above does.  The
+-- port itself is skipped as a dependency: the INDEX never lists a port
+-- among its own dependencies, so it would always look stale.
+--
+-- A dependency on a deleted port is kept.  It is exactly the sort which
+-- goes stale: lang/perl5.32 is long gone.
+--
+CREATE TEMP VIEW stale_depends AS
+WITH fp_depends AS (
+    SELECT DISTINCT
+           substr(EP.pathname,  length('${ELEMENT_HEAD_PREFIX}/') + 1) AS origin,
+           substr(EPD.pathname, length('${ELEMENT_HEAD_PREFIX}/') + 1) AS depends_origin
+      FROM port_dependencies D
+      JOIN ports            P   ON P.id           = D.port_id
+      JOIN element          E   ON E.id           = P.element_id
+      JOIN element_pathname EP  ON EP.element_id  = P.element_id
+      JOIN ports            PD  ON PD.id          = D.port_id_dependent_upon
+      JOIN element_pathname EPD ON EPD.element_id = PD.element_id
+     WHERE E.status = 'A'
+       AND D.dependency_type <> 'T'
+       AND EP.pathname  LIKE '${ELEMENT_HEAD_PREFIX}/%'
+       AND EPD.pathname LIKE '${ELEMENT_HEAD_PREFIX}/%'
+)
+SELECT f.origin,
+       string_agg(f.depends_origin, ' ' ORDER BY f.depends_origin) AS stale
+  FROM fp_depends f
+ WHERE f.depends_origin <> f.origin
+   AND EXISTS (SELECT 1 FROM index_ports i WHERE i.origin = f.origin)
+   AND NOT EXISTS (SELECT 1 FROM index_depends d
+                    WHERE d.origin         = f.origin
+                      AND d.depends_origin = f.depends_origin)
+ GROUP BY f.origin
+ ORDER BY f.origin;
+
+\copy (SELECT * FROM stale_depends) TO '$stale'
 EOF
 then
 	fatal "the comparison failed after $(( $(/bin/date +%s) - started ))s -- see the psql errors above"
@@ -495,8 +598,18 @@ fi
 
 info "$actual rows loaded and compared"
 
+expected=$(wc -l < $depends | tr -d ' ')
+actual=$(cat $depends_loaded)
+
+if [ "$actual" != "$expected" ]
+then
+	fatal "loaded $actual dependencies but the INDEX gave $expected"
+fi
+
+info "$actual dependencies loaded and compared"
+
 # start from empty, so a bucket which found nothing this time says so
-for bucket in refresh index-behind not-in-index not-in-freshports
+for bucket in refresh index-behind not-in-index not-in-freshports stale-depends
 do
 	: > ${OUTDIR}/${bucket}.txt || fatal "could not write ${OUTDIR}/${bucket}.txt"
 done
@@ -568,12 +681,26 @@ do
 	fi
 done < $out
 
+#
+# Reported, not refreshed: see STALE DEPENDENCIES at the top.
+#
+# The ports go to stale-depends.txt, one per line, so refresh-listed-ports.pl
+# can take it as it is.  Why each one is there -- what FreshPorts has it
+# depending on which the INDEX does not -- goes to stale-depends-detail.txt
+# rather than to syslog with the other reasons: after a default version
+# moves this is thousands of ports, and stays that way until someone
+# refreshes them.  The count still reaches syslog below.
+#
+cut -f 1 $stale > ${OUTDIR}/stale-depends.txt || fatal "could not write ${OUTDIR}/stale-depends.txt"
+# cat, not cp: cp would carry over the 0600 mktemp gave $stale
+cat $stale > ${OUTDIR}/stale-depends-detail.txt || fatal "could not write ${OUTDIR}/stale-depends-detail.txt"
+
 if [ -s $reasons ]
 then
 	$LOGGER -t $0[$$] < $reasons
 fi
 
-for bucket in refresh index-behind not-in-index not-in-freshports
+for bucket in refresh index-behind not-in-index not-in-freshports stale-depends
 do
 	count=$(wc -l < ${OUTDIR}/${bucket}.txt | tr -d ' ')
 	msg="${count}	${OUTDIR}/${bucket}.txt"
