@@ -45,7 +45,6 @@ print "\$FreshPorts::Config::email_server                          = '$FreshPort
 print "\$FreshPorts::Config::email_port                            = '$FreshPorts::Config::email_port'\n";
 print "\$FreshPorts::Config::host                                  = '$FreshPorts::Config::host'\n";
 print "\$FreshPorts::Config::mkdir_pkg                             = '$FreshPorts::Config::mkdir_pkg'\n";
-print "\$FreshPorts::Config::password                              = '$FreshPorts::Config::password'\n";
 print "\$FreshPorts::Config::path_to_tree                          = '$FreshPorts::Config::path_to_tree'\n";
 print "\$FreshPorts::Config::ports_prefix                          = '$FreshPorts::Config::ports_prefix'\n";
 print "\$FreshPorts::Config::ScriptDir                             = '$FreshPorts::Config::ScriptDir'\n";
