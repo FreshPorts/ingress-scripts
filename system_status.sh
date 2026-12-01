@@ -24,8 +24,19 @@ COUNT=$(/bin/ls ${INGRESS_MSGDIR}/incoming/ | /usr/bin/wc -l)
 
 PROCESSED=$(/bin/ls ${MSGDIR}/recent/ | /usr/bin/grep -c xml)
 
+# Commits processed in the past hour and the past 3 minutes, by the mtime of
+# their XML in recent/: when the XML was written, usually within seconds of
+# processing (moving it into recent/ keeps the mtime).  3 minutes matches how
+# often cron runs this script, so each run counts only what the last one did
+# not.  recent/ is emptied by the daily archive-messages.sh run, so for up to
+# an hour after that the past-hour figure is low.
+PROCESSED_HOUR=$(/usr/bin/find ${MSGDIR}/recent/ -maxdepth 1 -name '*.xml' -mmin -60 | /usr/bin/wc -l)
+PROCESSED_3MIN=$(/usr/bin/find ${MSGDIR}/recent/ -maxdepth 1 -name '*.xml' -mmin -3  | /usr/bin/wc -l)
+
 echo '<p>Number of queued commits:   '  $COUNT       '</p>' >> ${SPOOL}
 echo '<p>Commits processed today:    '  $PROCESSED   '</p>' >> ${SPOOL}
+echo '<p>Commits processed in the past hour:      '  $PROCESSED_HOUR  '</p>' >> ${SPOOL}
+echo '<p>Commits processed in the past 3 minutes: '  $PROCESSED_3MIN  '</p>' >> ${SPOOL}
 echo '<p>git commit checking status: '  $COMMITS     '</p>' >> ${SPOOL}
 echo '<p>xml processing status:      '  $PROCESSING  '</p>' >> ${SPOOL}
 
