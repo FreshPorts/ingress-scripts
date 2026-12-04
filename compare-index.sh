@@ -36,7 +36,7 @@
 #   not-in-index.txt        in FreshPorts, absent from the INDEX
 #   not-in-freshports.txt   in the INDEX, absent from FreshPorts
 #   stale-depends.txt       FreshPorts says the port depends on something the
-#                           INDEX says it no longer needs.  Reported only:
+#                           INDEX says it no longer needs.  Refreshed apart:
 #                           see STALE DEPENDENCIES below.
 #
 # and stale-depends-detail.txt beside it: each of those ports, a tab, and the
@@ -76,7 +76,8 @@
 # one newly added; when a default version moves the old one is always
 # dropped, so the port is still caught.
 #
-# The list is only written and logged, not refreshed.  Some ports are listed
+# The list is kept out of refresh.txt.  refresh-stale-depends.sh works through
+# it, a limited number of ports a night.  Some ports are listed
 # however often they are refreshed, because the refresh and make index do
 # not agree on them: in November 2026 that was 83 ports flagged only for
 # lang/gcc14, devel/llvm19 or devel/binutils (java/openjdk*,
@@ -682,14 +683,14 @@ do
 done < $out
 
 #
-# Reported, not refreshed: see STALE DEPENDENCIES at the top.
+# Not part of refresh.txt: see STALE DEPENDENCIES at the top.
 #
 # The ports go to stale-depends.txt, one per line, so refresh-listed-ports.pl
 # can take it as it is.  Why each one is there -- what FreshPorts has it
 # depending on which the INDEX does not -- goes to stale-depends-detail.txt
 # rather than to syslog with the other reasons: after a default version
 # moves this is thousands of ports, and stays that way until someone
-# refreshes them.  The count still reaches syslog below.
+# refreshes them all.  The count still reaches syslog below.
 #
 cut -f 1 $stale > ${OUTDIR}/stale-depends.txt || fatal "could not write ${OUTDIR}/stale-depends.txt"
 # cat, not cp: cp would carry over the 0600 mktemp gave $stale

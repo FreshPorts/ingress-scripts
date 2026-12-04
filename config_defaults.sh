@@ -120,6 +120,17 @@
 # longer than this; it logs a fatal error instead.
 : "${REFRESH_FROM_INDEX_MAX=50}"
 
+# compare-index-daily.sh raises this when some ports have stale dependencies.
+# job-waiting.pl notices it and runs refresh-stale-depends.sh.
+: "${REFRESHSTALEDEPENDSFLAG=${BASEDIR}/signals/refresh_stale_depends}"
+
+# How many ports refresh-stale-depends.sh refreshes in one run.  0 for none.
+: "${REFRESH_STALE_DEPENDS_MAX=200}"
+
+# How long before it tries a port again whose stale dependencies have not
+# changed since it was last tried.
+: "${REFRESH_STALE_DEPENDS_RETRY_DAYS=30}"
+
 : "${CHECKPORTSCATEGORIESFILE=${BASEDIR}/signals/check_port_categories}"
 
 # periodic/hourly/120.fp_test_master_port_make raises this so that

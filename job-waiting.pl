@@ -49,6 +49,11 @@ my %Jobs_ingress = (
 my $TestMasterPortFlag = do { no warnings 'once'; $FreshPorts::Config::TestMasterPortFlag }
                       // $FreshPorts::Config::BaseDir . '/signals/test_master_port';
 
+# The same, for refresh-stale-depends.sh: it is in no config.pm yet.  The path
+# matches REFRESHSTALEDEPENDSFLAG in config_defaults.sh.
+my $RefreshStaleDependsFlag = do { no warnings 'once'; $FreshPorts::Config::RefreshStaleDependsFlag }
+                           // $FreshPorts::Config::BaseDir . '/signals/refresh_stale_depends';
+
 my %Jobs_freshports = (
 	$FreshPorts::Config::MovedFileFlag            => 'process_moved.sh',
 	$FreshPorts::Config::NewReposReadyForImport   => 'import_packagesite.py',
@@ -57,6 +62,7 @@ my %Jobs_freshports = (
 	$FreshPorts::Config::VuXMLFileFlag            => 'process_vuxml.sh',
 	$FreshPorts::Config::CheckPortsCategoriesFlag => 'missing-port-categories.sh',
 	$TestMasterPortFlag                           => 'test-master-port.sh',
+	$RefreshStaleDependsFlag                      => 'refresh-stale-depends.sh',
 	);
 
 FreshPorts::Utilities::Report('notice', "starting $0");

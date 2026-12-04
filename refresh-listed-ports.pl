@@ -8,7 +8,7 @@
 # Written for the output of compare-index.sh, which finds ports whose version
 # in the database no longer matches the ports tree.
 #
-# usage: refresh-listed-ports.pl [--dryrun] [--debug] FILE
+# usage: refresh-listed-ports.pl [--dryrun] [--debug] [--depends] FILE
 #
 #   FILE         one category/port per line.  - reads standard input.  Blank
 #                lines are ignored, as is anything after a #, so a list can
@@ -18,6 +18,10 @@
 #                are read, and the version and the reason are reported.
 #                Takes no argument.
 #   --debug      print the SQL used to look a port up.
+#   --depends    the ports are listed for their dependencies, so a version
+#                which does not move is expected.  Every port is still saved,
+#                and counted as refreshed, but where its version comes from
+#                is not worked out.
 #
 # for example:
 #
@@ -60,8 +64,9 @@ my $sth;
 
 my $dryrun = 0;
 my $debug  = 0;
+my $depends = 0;
 
-if (!GetOptions('debug' => \$debug, 'dryrun' => \$dryrun)) {
+if (!GetOptions('debug' => \$debug, 'dryrun' => \$dryrun, 'depends' => \$depends)) {
 	exit;
 }
 
@@ -78,7 +83,7 @@ if (defined($ARGV[0]) && ($ARGV[0] eq 'y' || $ARGV[0] eq 'n')) {
 my $filename = shift;
 
 if (!defined($filename)) {
-	print("usage: $0 [--dryrun] [--debug] FILE\n");
+	print("usage: $0 [--dryrun] [--debug] [--depends] FILE\n");
 	print("       FILE       one category/port per line, or - for stdin\n");
 	print("       --dryrun   report what would happen, write nothing\n");
 	print("       --debug    print the SQL used to look a port up\n");
@@ -382,7 +387,10 @@ while (my $category_port = <$LIST>) {
 			# directory.  Reported whether or not it moved this time: the
 			# reason is what makes the list worth reading.
 			#
-			my @why = WhyVersionComesFromWhere($category_port);
+			# Not with --depends: the port is not here for its version, and
+			# asking make takes time.
+			#
+			my @why = $depends ? () : WhyVersionComesFromWhere($category_port);
 
 			foreach my $why (@why) {
 				my $reason = "$ME $category_port: $why";
@@ -402,7 +410,9 @@ while (my $category_port = <$LIST>) {
 			# tell us a commit to this port must have changed it.
 			my $referenced  = grep { /\$[\{\(]/ } @assignments;
 
-			if ($was eq $now) {
+			if ($depends) {
+				# nothing to say about the version
+			} elsif ($was eq $now) {
 				#
 				# The database already held what the Makefile says, so this
 				# port never needed refreshing.  compare-index.sh listed it
@@ -443,13 +453,13 @@ while (my $category_port = <$LIST>) {
 				# everything above reads; save() and commit() are the only
 				# things which write, so a dry run simply stops here
 				$dbh->rollback();
-				$dryrunned++ if ($was ne $now);
+				$dryrunned++ if ($depends || $was ne $now);
 			} else {
 				$port->save($currentBranch);
 				# commit each port on its own, so a failure part way through
 				# does not throw away the ports already done
 				$dbh->commit();
-				$refreshed++ if ($was ne $now);
+				$refreshed++ if ($depends || $was ne $now);
 			}
 		} else {
 			$dbh->rollback();

@@ -182,6 +182,23 @@ then
 		fi
 	fi
 
+	#
+	# Ports whose dependencies are stale.  refresh-stale-depends.sh takes a
+	# limited number of them each night and remembers what it has tried, so
+	# there is no limit on the length of the list, and it does not matter
+	# that an unchanged INDEX leaves an earlier run's list behind: that list
+	# may hold ports which have not had their turn.
+	#
+	# Not when refresh.txt was refused above: that suggests the INDEX or the
+	# database is wrong, and this list came from the same two.
+	#
+	if [ $RESULT = 0 -a -s ${SPOOLINGDIR}/stale-depends-detail.txt ]
+	then
+		logger -p local3.notice -t FreshPorts $0 scheduling a refresh of ports with stale dependencies
+		touch ${REFRESHSTALEDEPENDSFLAG}
+		touch ${JOBWAITINGFLAG}
+	fi
+
 	if [ $RESULT = 0 ]
 	then
 		#
@@ -218,6 +235,7 @@ fi
 # Not worth a mail:
 #
 #   - refresh.txt.  Those ports were handed to refresh-from-index.sh above.
+#   - stale-depends.txt.  refresh-stale-depends.sh works through it.
 #   - index-behind.txt.  The INDEX lags the ports tree, and the next INDEX
 #     catches up.  Nothing to do.
 #
