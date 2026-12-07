@@ -125,7 +125,12 @@
 : "${REFRESHSTALEDEPENDSFLAG=${BASEDIR}/signals/refresh_stale_depends}"
 
 # How many ports refresh-stale-depends.sh refreshes in one run.  0 for none.
+# With REFRESH_STALE_DEPENDS_UNTIL_DONE=1, one batch: it runs again after each.
 : "${REFRESH_STALE_DEPENDS_MAX=200}"
+
+# 1: refresh-stale-depends.sh carries on, a batch at a time, until every
+# stale port has been tried, giving way to commits.  0: one batch a night.
+: "${REFRESH_STALE_DEPENDS_UNTIL_DONE=1}"
 
 # How long before it tries a port again whose stale dependencies have not
 # changed since it was last tried.

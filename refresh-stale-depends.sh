@@ -8,7 +8,16 @@
 # commit processing, so each run takes at most REFRESH_STALE_DEPENDS_MAX.
 #
 # job-waiting.pl runs this, with no arguments, when REFRESHSTALEDEPENDSFLAG
-# exists.  compare-index-daily.sh raises that flag.
+# exists.  compare-index-daily.sh raises that flag each night.
+#
+# It is one of job-waiting.pl's idle jobs: run only when no commit is waiting
+# to be loaded, and told to stop, between ports, as soon as one arrives (the
+# --yield-to below).  When ports are left at the end of a run, it raises its
+# own flag again, and JOBWAITINGFLAG, so freshports.sh runs it again on its
+# next pass, after loading whatever commits came in.  A backlog of thousands
+# is worked off in the gaps between commits, a batch at a time.
+# REFRESH_STALE_DEPENDS_UNTIL_DONE=0 stops after one batch, as it did when this
+# ran once a night.
 #
 # Some ports are listed however often they are refreshed, because the refresh
 # and make index disagree about them.  Without a memory of what has been tried
@@ -24,9 +33,9 @@
 . /usr/local/etc/freshports/config.sh
 
 #
-# The flag goes first.  job-waiting.pl loops until every flag is gone and
-# complains after five passes, so a script which leaves its own flag behind
-# looks like a job which is stuck.
+# The flag goes first, so one raised while this runs -- by
+# compare-index-daily.sh, or by this script at the end, to carry on -- is
+# not removed unread.
 #
 rm -f ${REFRESHSTALEDEPENDSFLAG}
 
@@ -49,7 +58,7 @@ fi
 
 # Anything but a number would reach awk as 0 or as nonsense.  0 is allowed, and
 # means refresh nothing.
-for variable in REFRESH_STALE_DEPENDS_MAX REFRESH_STALE_DEPENDS_RETRY_DAYS
+for variable in REFRESH_STALE_DEPENDS_MAX REFRESH_STALE_DEPENDS_RETRY_DAYS REFRESH_STALE_DEPENDS_UNTIL_DONE
 do
 	eval value=\$$variable
 
@@ -61,18 +70,22 @@ done
 DETAIL="${SPOOLINGDIR}/stale-depends-detail.txt"
 HISTORY="${SPOOLINGDIR}/stale-depends-history.txt"
 
+# The queue of commits waiting to be loaded, which this gives way to.
+INCOMING="${INGRESS_MSGDIR}/incoming"
+
 if [ ! -s $DETAIL ]
 then
 	say notice "found nothing to do in $DETAIL"
 	exit 0
 fi
 
+eligible=$(mktemp ${SPOOLINGDIR}/refresh-stale-depends-eligible.XXXXXX) || exit 1
 batch=$(mktemp  ${SPOOLINGDIR}/refresh-stale-depends-batch.XXXXXX)  || exit 1
 list=$(mktemp   ${SPOOLINGDIR}/refresh-stale-depends-list.XXXXXX)   || exit 1
 output=$(mktemp ${SPOOLINGDIR}/refresh-stale-depends-output.XXXXXX) || exit 1
 new=$(mktemp    ${SPOOLINGDIR}/refresh-stale-depends-new.XXXXXX)    || exit 1
 
-trap "rm -f $batch $list $output $new" EXIT
+trap "rm -f $eligible $batch $list $output $new" EXIT
 
 # ^C or a kill: leave, and fail.  Removing the files is the EXIT trap's job.
 trap 'exit 1' HUP INT TERM
@@ -83,14 +96,18 @@ now=$(/bin/date +%s)
 oldest=$(( now - REFRESH_STALE_DEPENDS_RETRY_DAYS * 86400 ))
 
 #
-# The ports not tried recently.  file, not NR == FNR: that would take the
-# detail file for the history when the history is empty.
+# The ports not tried recently, all of them, so the number left after this
+# batch is known.  file, not NR == FNR: that would take the detail file for
+# the history when the history is empty.
 #
-awk -F '\t' -v oldest=$oldest -v max=$REFRESH_STALE_DEPENDS_MAX '
+awk -F '\t' -v oldest=$oldest '
 	file == 1 { if ($1 + 0 >= oldest) tried[$2 FS $3] = 1; next }
 	($1 FS $2) in tried { next }
-	n < max + 0 { n++; print }
-' file=1 $HISTORY file=2 $DETAIL > $batch || fatal 'could not choose the ports to refresh'
+	{ print }
+' file=1 $HISTORY file=2 $DETAIL > $eligible || fatal 'could not choose the ports to refresh'
+
+# not head -n: it refuses -n 0, and 0 means refresh nothing
+awk -v max=$REFRESH_STALE_DEPENDS_MAX 'NR <= max + 0' $eligible > $batch || fatal 'could not choose the ports to refresh'
 
 if [ ! -s $batch ]
 then
@@ -100,11 +117,12 @@ fi
 
 cut -f 1 $batch > $list || fatal 'could not write the list of ports'
 
-total=$(wc -l < $DETAIL | tr -d ' ')
-count=$(wc -l < $list   | tr -d ' ')
+total=$(wc -l     < $DETAIL   | tr -d ' ')
+untried=$(wc -l   < $eligible | tr -d ' ')
+count=$(wc -l     < $list     | tr -d ' ')
 say notice "refreshing $count of the $total ports in $DETAIL"
 
-${SCRIPTDIR}/refresh-listed-ports.pl --depends $list > $output 2>&1
+${SCRIPTDIR}/refresh-listed-ports.pl --depends --yield-to $INCOMING $list > $output 2>&1
 RESULT=$?
 
 # job-waiting.pl sends this to its log
@@ -129,6 +147,44 @@ awk -F '\t' -v now=$now -v oldest=$oldest -v marker="${SCRIPTDIR}/refresh-listed
 
 # cat, not mv: mv would give the history the 0600 of mktemp
 cat $new > $HISTORY || fatal "could not write $HISTORY"
+
+#
+# Ports refresh-listed-ports.pl started on, and whether it stopped to let
+# commits through.  The same markers as above.
+#
+started=$(grep -c -F "${SCRIPTDIR}/refresh-listed-ports.pl working on '" $output)
+left=$(( untried - started ))
+
+if grep -q -F "${SCRIPTDIR}/refresh-listed-ports.pl yielding:" $output
+then
+	yielded=1
+else
+	yielded=0
+fi
+
+#
+# Carry on later with the rest: raise the flag again, and JOBWAITINGFLAG so
+# freshports.sh runs job-waiting.pl again.  It does, on its next pass, after
+# loading any commits which are waiting, and job-waiting.pl runs this only
+# when there are none.
+#
+# Not after a failure: refresh-listed-ports.pl exits non-zero when it cannot
+# run at all -- the database is down, say -- and raising the flag again would
+# try that every few seconds.  The nightly run tries again.
+#
+# Not when no port was started and nothing asked it to stop: then nothing
+# was done, and nothing would be done next time either, every few seconds.
+#
+if [ $REFRESH_STALE_DEPENDS_UNTIL_DONE = 1 -a $RESULT = 0 -a $left -gt 0 ] && [ $started -gt 0 -o $yielded = 1 ]
+then
+	touch ${REFRESHSTALEDEPENDSFLAG} ${JOBWAITINGFLAG} || say err "could not raise ${REFRESHSTALEDEPENDSFLAG} and ${JOBWAITINGFLAG}: the other $left ports wait for the nightly run"
+	if [ $yielded = 1 ]
+	then
+		say notice "gave way to commits after $started ports; $left left, to do once the commits are loaded"
+	else
+		say notice "$started ports done; $left left, for the next batch"
+	fi
+fi
 
 say notice "has completed, refresh-listed-ports.pl exited $RESULT"
 

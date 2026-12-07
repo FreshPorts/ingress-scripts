@@ -8,7 +8,7 @@
 # Written for the output of compare-index.sh, which finds ports whose version
 # in the database no longer matches the ports tree.
 #
-# usage: refresh-listed-ports.pl [--dryrun] [--debug] [--depends] FILE
+# usage: refresh-listed-ports.pl [--dryrun] [--debug] [--depends] [--yield-to DIR] FILE
 #
 #   FILE         one category/port per line.  - reads standard input.  Blank
 #                lines are ignored, as is anything after a #, so a list can
@@ -22,6 +22,14 @@
 #                which does not move is expected.  Every port is still saved,
 #                and counted as refreshed, but where its version comes from
 #                is not worked out.
+#   --yield-to DIR
+#                before each port, look in DIR, and stop if anything is
+#                there.  For a background run which must give way to commit
+#                processing: DIR is the queue of commits waiting to be
+#                loaded.  Also stops if the system goes offline.  The ports
+#                done so far are kept; a stop is not a failure, and the exit
+#                status is 0.  The line saying so, on standard output only,
+#                starts with this script's name and ' yielding:'.
 #
 # for example:
 #
@@ -65,8 +73,9 @@ my $sth;
 my $dryrun = 0;
 my $debug  = 0;
 my $depends = 0;
+my $yieldto;
 
-if (!GetOptions('debug' => \$debug, 'dryrun' => \$dryrun, 'depends' => \$depends)) {
+if (!GetOptions('debug' => \$debug, 'dryrun' => \$dryrun, 'depends' => \$depends, 'yield-to=s' => \$yieldto)) {
 	exit;
 }
 
@@ -83,10 +92,12 @@ if (defined($ARGV[0]) && ($ARGV[0] eq 'y' || $ARGV[0] eq 'n')) {
 my $filename = shift;
 
 if (!defined($filename)) {
-	print("usage: $0 [--dryrun] [--debug] [--depends] FILE\n");
+	print("usage: $0 [--dryrun] [--debug] [--depends] [--yield-to DIR] FILE\n");
 	print("       FILE       one category/port per line, or - for stdin\n");
 	print("       --dryrun   report what would happen, write nothing\n");
 	print("       --debug    print the SQL used to look a port up\n");
+	print("       --depends  listed for their dependencies; do not explain versions\n");
+	print("       --yield-to stop, keeping what is done, once DIR is not empty\n");
 	exit 1;
 }
 
@@ -279,6 +290,34 @@ sub WhyVersionComesFromWhere {
 	return @why;
 }
 
+#
+# --yield-to: why this run should stop now, or undef to carry on.
+#
+# Asked before each port, so a commit waits at most for the port in hand,
+# about a second.  An unreadable DIR is a mistake in how this was run, not a
+# reason to stop: it is reported once and then ignored.
+#
+my $yieldwarned = 0;
+
+sub ReasonToYield {
+	return undef if (!defined($yieldto));
+
+	if (-e $FreshPorts::Config::Offline) {
+		return "the system is offline: $FreshPorts::Config::Offline exists";
+	}
+
+	my $DIR;
+	if (!opendir($DIR, $yieldto)) {
+		FreshPorts::Utilities::ReportError('warning', "--yield-to: cannot read $yieldto: $!; carrying on without yielding", 0) if (!$yieldwarned++);
+		return undef;
+	}
+
+	my $waiting = grep { $_ ne '.' && $_ ne '..' } readdir($DIR);
+	closedir($DIR);
+
+	return $waiting ? "$waiting waiting in $yieldto" : undef;
+}
+
 my $LIST;
 if ($filename eq '-') {
 	$LIST = \*STDIN;
@@ -324,6 +363,7 @@ my $unchanged = 0;
 my $missed    = 0;
 my $failed    = 0;
 my $notfound  = 0;
+my $yielded;
 
 while (my $category_port = <$LIST>) {
 	chomp($category_port);
@@ -333,16 +373,30 @@ while (my $category_port = <$LIST>) {
 	$category_port =~ s/^\s+|\s+$//g;
 	next if ($category_port eq '');
 
-	if ($category_port !~ m|^[^/]+/[^/]+$|) {
-		FreshPorts::Utilities::ReportError('warning', "not a category/port: '$category_port'", 0);
-		$failed++;
-		next;
+	$yielded = ReasonToYield();
+	if (defined($yielded)) {
+		# the marker refresh-stale-depends.sh looks for
+		print("$0 yielding: $yielded\n");
+		last;
 	}
 
 	# Ports_HEAD_commit contains a trailing slash
 	my $element_pathname = $FreshPorts::Constants::Ports_HEAD_commit . $category_port;
 
+	#
+	# Said before the line is checked, not after: refresh-stale-depends.sh
+	# records the ports this names as tried.  A line which is not a
+	# category/port, named only after the check, was never recorded, so it
+	# came back in every batch and took the place of a port which could be
+	# refreshed.
+	#
 	print("$0 working on '$category_port' ('$element_pathname')\n");
+
+	if ($category_port !~ m|^[^/]+/[^/]+$|) {
+		FreshPorts::Utilities::ReportError('warning', "not a category/port: '$category_port'", 0);
+		$failed++;
+		next;
+	}
 
 	$sth->execute($element_pathname) ||
 		FreshPorts::Utilities::ReportError('warning', "Could not execute SQL $sql ... maybe invalid? with '$element_pathname'", 1);

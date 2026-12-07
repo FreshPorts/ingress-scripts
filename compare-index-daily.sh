@@ -183,11 +183,11 @@ then
 	fi
 
 	#
-	# Ports whose dependencies are stale.  refresh-stale-depends.sh takes a
-	# limited number of them each night and remembers what it has tried, so
-	# there is no limit on the length of the list, and it does not matter
-	# that an unchanged INDEX leaves an earlier run's list behind: that list
-	# may hold ports which have not had their turn.
+	# Ports whose dependencies are stale.  refresh-stale-depends.sh works
+	# through them a batch at a time, between commits, and remembers what it
+	# has tried, so there is no limit on the length of the list, and it does
+	# not matter that an unchanged INDEX leaves an earlier run's list behind:
+	# that list may hold ports which have not had their turn.
 	#
 	# Not when refresh.txt was refused above: that suggests the INDEX or the
 	# database is wrong, and this list came from the same two.
