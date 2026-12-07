@@ -23,7 +23,10 @@ The scripts involved, all in this repository:
 
 Commits come in from the FreeBSD repositories through the ingress side
 (`ingress.sh` from daemon-ingress; `check_git.sh` and `git-delta.sh` from
-git_proc_commit) and are loaded by `freshports.sh` from daemon-freshports.
+git_proc_commit), running as the ingress user, and are loaded by
+`freshports.sh` from daemon-freshports, running as the freshports user. The
+`incoming` queue is where one hands over to the other. Everything else in
+this document runs as freshports; the two jail steps go through `sudo jexec`.
 The stale-dependency refresh only runs when that queue is empty.
 
 ```mermaid
@@ -39,7 +42,23 @@ flowchart TD
         I2 --> I3["git-delta.sh<br/>git fetch into /var/db/ingress/repos<br/>one XML file per new commit"]
     end
     R1 & R2 & R3 -- fetch --> I3
-    I3 -- writes --> Q0[("/var/db/ingress/message-queues/incoming")]
+    I3 -- writes --> Q0[("/var/db/ingress/message-queues/incoming<br/>handed from ingress to freshports")]
+
+    subgraph FPUSER["freshports user"]
+        A["compare-index-daily.sh / compare-index.sh<br/>cron.d, nightly: writes detail file, raises flag"]
+        B["freshports.sh (daemon-freshports)<br/>loads next file in incoming"] --> C["check_for_jobs<br/>removes job_waiting, then runs job-waiting.pl"]
+        C --> D["job-waiting.pl<br/>regular jobs, looped until no flags"]
+        D --> Q{"Idle job flag up:<br/>commits in incoming?"}
+        Q -- "yes: leave flag, raise job_waiting" --> B
+        Q -- no --> E["refresh-stale-depends.sh<br/>removes its own flag first"]
+        E --> F["Choose batch<br/>not tried recently, up to MAX (200)"]
+        F --> G["refresh-listed-ports.pl --yield-to incoming<br/>before each port: commit or OFFLINE? stop, exit 0"]
+        G --> H["Update history<br/>ports started"]
+        H --> R{"UNTIL_DONE=1, exit 0, ports left,<br/>and started > 0 or yielded?"}
+        R -- "yes: raise own flag + job_waiting" --> B
+        R -- no --> S["Stop; nightly run tries again"]
+        A -.-> E
+    end
     Q0 --> B
 
     subgraph FPJAIL["freshports jail (/jails/freshports)"]
@@ -51,20 +70,8 @@ flowchart TD
     R3 -. "git checkout per commit" .-> J1
     R3 -. "checkout at last processed commit" .-> X1
 
-    X1 -- "make index" --> A
-    A["compare-index-daily.sh / compare-index.sh<br/>writes detail file, raises flag"] -.-> E
-    B["freshports.sh (daemon-freshports)<br/>loads next file in incoming"] --> C["check_for_jobs<br/>removes job_waiting, then runs job-waiting.pl"]
-    G -- "RefreshFromFiles: jexec freshports make" --> J1
-    C --> D["job-waiting.pl<br/>regular jobs, looped until no flags"]
-    D --> Q{"Idle job flag up:<br/>commits in incoming?"}
-    Q -- "yes: leave flag, raise job_waiting" --> B
-    Q -- no --> E["refresh-stale-depends.sh<br/>removes its own flag first"]
-    E --> F["Choose batch<br/>not tried recently, up to MAX (200)"]
-    F --> G["refresh-listed-ports.pl --yield-to incoming<br/>before each port: commit or OFFLINE? stop, exit 0"]
-    G --> H["Update history<br/>ports started"]
-    H --> R{"UNTIL_DONE=1, exit 0, ports left,<br/>and started > 0 or yielded?"}
-    R -- "yes: raise own flag + job_waiting" --> B
-    R -- no --> S["Stop; nightly run tries again"]
+    A -- "sudo jexec index make index" --> X1
+    G -- "RefreshFromFiles: sudo jexec freshports make" --> J1
 ```
 
 ### Finding the stale ports
