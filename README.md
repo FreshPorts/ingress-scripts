@@ -2,6 +2,12 @@
 
 The FreshPorts ingress scripts. See `README.txt` for installation notes.
 
+## Documentation
+
+- [Refreshing ports whose dependencies have gone stale](docs/stale-depends.md):
+  `compare-index-daily.sh`, `refresh-stale-depends.sh`, and how they run
+  between commits.
+
 ## Conversion from Subversion
 
 This repository was converted from `ingress/scripts` in the `freshports-1`

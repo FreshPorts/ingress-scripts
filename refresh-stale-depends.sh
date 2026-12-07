@@ -19,6 +19,8 @@
 # REFRESH_STALE_DEPENDS_UNTIL_DONE=0 stops after one batch, as it did when this
 # ran once a night.
 #
+# docs/stale-depends.md has diagrams of the whole flow.
+#
 # Some ports are listed however often they are refreshed, because the refresh
 # and make index disagree about them.  Without a memory of what has been tried
 # those would fill the batch every night.  So REFRESH_STALE_DEPENDS_HISTORY

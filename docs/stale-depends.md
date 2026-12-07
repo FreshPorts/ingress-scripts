@@ -1,0 +1,185 @@
+# Refreshing ports whose dependencies have gone stale
+
+A change to `DEFAULT_VERSIONS` (for example, the default PostgreSQL or Python
+version) changes the dependencies of thousands of ports without a commit to
+any of them. Commit processing never revisits those ports, so FreshPorts goes
+on showing their old dependencies (FreshPorts/freshports#47, #596).
+
+These scripts find such ports each night and refresh them. They do the work
+a batch at a time, between commits, and give way as soon as a new commit is
+waiting. Commit processing always comes first.
+
+The scripts involved, all in this repository:
+
+| Script | Role |
+|---|---|
+| `compare-index-daily.sh` | cron, nightly: runs `compare-index.sh`, raises the flag |
+| `compare-index.sh` | builds the INDEX in the index jail and compares it with the database |
+| `job-waiting.pl` | runs the job for each flag it finds; `refresh-stale-depends.sh` is an *idle job* |
+| `refresh-stale-depends.sh` | picks a batch, runs it, records what was tried, raises its flag again if ports are left |
+| `refresh-listed-ports.pl` | refreshes the listed ports one at a time; `--yield-to` stops it between ports |
+
+## The whole flow
+
+Commits come in from the FreeBSD repositories through the ingress side
+(`ingress.sh` from daemon-ingress; `check_git.sh` and `git-delta.sh` from
+git_proc_commit) and are loaded by `freshports.sh` from daemon-freshports.
+The stale-dependency refresh only runs when that queue is empty.
+
+```mermaid
+flowchart TD
+    subgraph FREEBSD["FreeBSD git repos"]
+        R1[("src")]
+        R2[("doc")]
+        R3[("ports")]
+    end
+
+    subgraph INGRESS["ingress user"]
+        I1["ingress.sh (daemon-ingress)<br/>runs job-waiting.pl as ingress"] --> I2["check_git.sh<br/>runs git-delta.sh"]
+        I2 --> I3["git-delta.sh<br/>git fetch into /var/db/ingress/repos<br/>one XML file per new commit"]
+    end
+    R1 & R2 & R3 -- fetch --> I3
+    I3 -- writes --> Q0[("/var/db/ingress/message-queues/incoming")]
+    Q0 --> B
+
+    subgraph FPJAIL["freshports jail (/jails/freshports)"]
+        J1[("ports tree /usr/ports<br/>git working copy")]
+    end
+    subgraph IDXJAIL["index jail (/jails/index)"]
+        X1[("ports tree /usr/ports<br/>own copy, kept in step")]
+    end
+    R3 -. "git checkout per commit" .-> J1
+    R3 -. "checkout at last processed commit" .-> X1
+
+    X1 -- "make index" --> A
+    A["compare-index-daily.sh / compare-index.sh<br/>writes detail file, raises flag"] -.-> E
+    B["freshports.sh (daemon-freshports)<br/>loads next file in incoming"] --> C["check_for_jobs<br/>removes job_waiting, then runs job-waiting.pl"]
+    G -- "RefreshFromFiles: jexec freshports make" --> J1
+    C --> D["job-waiting.pl<br/>regular jobs, looped until no flags"]
+    D --> Q{"Idle job flag up:<br/>commits in incoming?"}
+    Q -- "yes: leave flag, raise job_waiting" --> B
+    Q -- no --> E["refresh-stale-depends.sh<br/>removes its own flag first"]
+    E --> F["Choose batch<br/>not tried recently, up to MAX (200)"]
+    F --> G["refresh-listed-ports.pl --yield-to incoming<br/>before each port: commit or OFFLINE? stop, exit 0"]
+    G --> H["Update history<br/>ports started"]
+    H --> R{"UNTIL_DONE=1, exit 0, ports left,<br/>and started > 0 or yielded?"}
+    R -- "yes: raise own flag + job_waiting" --> B
+    R -- no --> S["Stop; nightly run tries again"]
+```
+
+### Finding the stale ports
+
+`compare-index-daily.sh` runs from cron each night. `compare-index.sh` checks
+out the commit FreshPorts last processed in the index jail's ports tree, runs
+`make index` there (the index jail has perl; the freshports jail does not),
+and compares the result with the database. Ports whose dependencies in the
+database differ from the INDEX go to `stale-depends-detail.txt` in
+`SPOOLINGDIR`: the port, a tab, and its stale dependencies. If that file is
+not empty, `compare-index-daily.sh` raises `REFRESHSTALEDEPENDSFLAG` and
+`JOBWAITINGFLAG`.
+
+### Running between commits
+
+`freshports.sh` loads the files in `incoming` one at a time, oldest first.
+After each file, and every few seconds when there are none, it calls
+`check_for_jobs`. If `job_waiting` exists, `check_for_jobs` removes it and
+then runs `job-waiting.pl`. The order matters: a flag raised while
+`job-waiting.pl` is running survives, and the next pass runs it again.
+
+`job-waiting.pl` has two tables of jobs:
+
+- **Regular jobs** (`%Jobs_freshports`) run in a loop until none of their
+  flags is left. After five passes it reports that it "seems to be looping".
+- **Idle jobs** (`%JobsIdle_freshports`, currently only
+  `refresh-stale-depends.sh`) run after that loop, at most once each per run,
+  and only when `incoming` is empty. If commits are waiting, the flag is left
+  up and `job_waiting` is raised again, so the job runs once `freshports.sh`
+  has loaded them. Because idle jobs sit outside the loop, a job that raises
+  its own flag again does not trip the looping error.
+
+### One batch
+
+`refresh-stale-depends.sh`:
+
+1. Removes its own flag first, so a flag raised while it runs is kept.
+2. Picks the ports from the detail file that were not tried within
+   `REFRESH_STALE_DEPENDS_RETRY_DAYS`, keyed on the port and its set of stale
+   dependencies. The first `REFRESH_STALE_DEPENDS_MAX` of them form the batch.
+3. Runs `refresh-listed-ports.pl --depends --yield-to incoming` on the batch.
+4. Records in `stale-depends-history.txt` every port that
+   `refresh-listed-ports.pl` started on, and drops entries older than the
+   retry period.
+5. Raises its own flag and `JOBWAITINGFLAG` again only when all of these hold:
+   - `REFRESH_STALE_DEPENDS_UNTIL_DONE` is 1
+   - `refresh-listed-ports.pl` exited 0
+   - untried ports are left
+   - at least one port was started, or it stopped to let a commit through
+
+   That condition stops a fault, such as the database being down, from
+   rerunning the job every few seconds. The nightly run tries again.
+
+### The per-port loop
+
+```mermaid
+flowchart TD
+    A["Read next line<br/>skip blanks and comments"] --> Y{"--yield-to:<br/>DIR not empty, or OFFLINE?"}
+    Y -- "yes: print 'yielding:'" --> F
+    Y -- no --> B["Print working on 'port'<br/>(marks port as started)"]
+    B --> V["Not category/port?<br/>warn, count failed, skip"]
+    V --> C["Look up port in database<br/>not found: warn, skip"]
+    C --> D["RefreshFromFiles<br/>reads Makefiles on disk"]
+    D --> E["Save and commit<br/>one transaction per port"]
+    E -- next --> A
+    A -- done --> F["End of list<br/>log tally, exit 0"]
+```
+
+The yield check comes before the `working on` line, so a port skipped by a
+yield is not recorded as tried. A yield is not a failure: the ports already
+done are kept, and the exit status is 0. A commit waits at most for the port
+in hand, about a second.
+
+The `working on` line comes before any check on the port, so ports that are
+malformed, not found, or fail to refresh are recorded as tried like the rest.
+They wait `REFRESH_STALE_DEPENDS_RETRY_DAYS` instead of filling every batch.
+
+## Settings
+
+In `config_defaults.sh`; override them in the host's config.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `REFRESH_STALE_DEPENDS_MAX` | 200 | ports per batch; 0 refreshes nothing |
+| `REFRESH_STALE_DEPENDS_UNTIL_DONE` | 1 | 1: carry on between commits until every stale port is tried; 0: one batch a night |
+| `REFRESH_STALE_DEPENDS_RETRY_DAYS` | 30 | how long before an unchanged port is tried again |
+| `REFRESHSTALEDEPENDSFLAG` | `${BASEDIR}/signals/refresh_stale_depends` | the job's flag |
+
+## Known limits
+
+- **The history depends on how the script is called.** `refresh-stale-depends.sh`
+  finds the ports that were started, and whether it yielded, by matching
+  `${SCRIPTDIR}/refresh-listed-ports.pl working on '` and
+  `${SCRIPTDIR}/refresh-listed-ports.pl yielding:` against the output.
+  Those lines start with `refresh-listed-ports.pl`'s `$0`. If the call path
+  changes (a double slash, a relative path, a wrapper), nothing matches. The
+  re-flag condition then stops it carrying on, so it cannot run away, but
+  the history records nothing and the same ports fill every nightly batch.
+- **A killed run can lose buffered output.** Ports whose `working on` lines
+  were not yet written are not recorded, and are tried again next time.
+- **An unreadable `incoming` counts as empty.** `job-waiting.pl` warns and runs
+  the idle job anyway, which can hold commits up for one batch.
+  `refresh-listed-ports.pl` warns once about an unreadable `--yield-to`
+  directory and carries on without yielding.
+- **Ports that never clear** (where the refresh and `make index` disagree)
+  are tried once per `REFRESH_STALE_DEPENDS_RETRY_DAYS`, not every batch.
+
+## Log messages
+
+The routine messages are ignored by the logcheck rules in the Ansible
+`logcheck` role (`sets/FreshPorts-Scripts/local-FreshPorts-Ingress`). These
+are the messages that come from running between commits:
+
+- `job-waiting.pl`: `… exists, but commits are waiting in …: refresh-stale-depends.sh runs once they are loaded`
+- `refresh-stale-depends.sh`: `N ports done; M left, for the next batch`
+- `refresh-stale-depends.sh`: `gave way to commits after N ports; M left, to do once the commits are loaded`
+
+The `could not raise …` messages are errors and are not ignored.
