@@ -119,6 +119,31 @@ fi
 
 cut -f 1 $batch > $list || fatal 'could not write the list of ports'
 
+#
+# Put the ports tree on head first.  The refresh reads the Makefiles in the
+# freshports jail's tree, and that tree is wherever commit processing left
+# it: checked out at the last commit loaded.  That commit can be on a
+# quarterly branch, and then every port in this batch would be given the
+# quarterly branch's dependencies, on head, and not tried again for
+# REFRESH_STALE_DEPENDS_RETRY_DAYS.
+#
+# This is the same script, and the same sudo entry, commit processing uses
+# (FreshPorts::Utilities::gitCheckout).  It fetches, then checks out, which
+# leaves a detached HEAD, just as processing does.  It runs between commits,
+# never during one: job-waiting.pl runs this only when no commit is waiting,
+# from the same freshports.sh loop which loads them.  The next commit loaded
+# checks out its own hash, so leaving the tree on head does no harm.
+#
+# git-checkout.sh sources config.sh from its working directory, hence the cd.
+# Its output goes to job-waiting.pl's log, with the rest of this script's.
+#
+JAILPORTS="${FRESHPORTS_JAIL_BASE_DIR}${PORTSDIR}"
+say notice "checking $JAILPORTS out at origin/main"
+if ! (cd ${SCRIPTDIR} && $SUDO ${SCRIPTDIR}/git-checkout.sh $JAILPORTS origin/main)
+then
+	fatal "could not check $JAILPORTS out at origin/main"
+fi
+
 total=$(wc -l     < $DETAIL   | tr -d ' ')
 untried=$(wc -l   < $eligible | tr -d ' ')
 count=$(wc -l     < $list     | tr -d ' ')

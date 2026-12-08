@@ -52,7 +52,8 @@ flowchart TD
         Q -- "yes: leave flag, raise job_waiting" --> B
         Q -- no --> E["refresh-stale-depends.sh<br/>removes its own flag first"]
         E --> F["Choose batch<br/>not tried recently, up to MAX (200)"]
-        F --> G["refresh-listed-ports.pl --yield-to incoming<br/>before each port: commit or OFFLINE? stop, exit 0"]
+        F --> K["sudo git-checkout.sh<br/>jail ports tree to origin/main<br/>fails: stop, nightly run tries again"]
+        K --> G["refresh-listed-ports.pl --yield-to incoming<br/>before each port: commit or OFFLINE? stop, exit 0"]
         G --> H["Update history<br/>ports started"]
         H --> R{"UNTIL_DONE=1, exit 0, ports left,<br/>and started > 0 or yielded?"}
         R -- "yes: raise own flag + job_waiting" --> B
@@ -68,6 +69,7 @@ flowchart TD
         X1[("ports tree /usr/ports<br/>own copy, kept in step")]
     end
     R3 -. "git checkout per commit" .-> J1
+    K -- "fetch, checkout origin/main" --> J1
     R3 -. "checkout at last processed commit" .-> X1
 
     A -- "sudo jexec index make index" --> X1
@@ -112,11 +114,20 @@ then runs `job-waiting.pl`. The order matters: a flag raised while
 2. Picks the ports from the detail file that were not tried within
    `REFRESH_STALE_DEPENDS_RETRY_DAYS`, keyed on the port and its set of stale
    dependencies. The first `REFRESH_STALE_DEPENDS_MAX` of them form the batch.
-3. Runs `refresh-listed-ports.pl --depends --yield-to incoming` on the batch.
-4. Records in `stale-depends-history.txt` every port that
+3. Checks the freshports jail's ports tree out at `origin/main`, with
+   `sudo git-checkout.sh`, the script and sudo entry commit processing uses.
+   Without this the refresh reads the tree as the last commit loaded left
+   it. If that commit was on a quarterly branch, the batch would be given
+   the quarterly branch's dependencies on head, and then not be tried again
+   for `REFRESH_STALE_DEPENDS_RETRY_DAYS`. If the checkout fails, the run
+   stops and does not raise its flag again; the nightly run tries again.
+   Leaving the tree on head is harmless: the next commit loaded checks out
+   its own hash.
+4. Runs `refresh-listed-ports.pl --depends --yield-to incoming` on the batch.
+5. Records in `stale-depends-history.txt` every port that
    `refresh-listed-ports.pl` started on, and drops entries older than the
    retry period.
-5. Raises its own flag and `JOBWAITINGFLAG` again only when all of these hold:
+6. Raises its own flag and `JOBWAITINGFLAG` again only when all of these hold:
    - `REFRESH_STALE_DEPENDS_UNTIL_DONE` is 1
    - `refresh-listed-ports.pl` exited 0
    - untried ports are left
@@ -186,7 +197,9 @@ The routine messages are ignored by the logcheck rules in the Ansible
 are the messages that come from running between commits:
 
 - `job-waiting.pl`: `… exists, but commits are waiting in …: refresh-stale-depends.sh runs once they are loaded`
+- `refresh-stale-depends.sh`: `checking /jails/freshports/usr/ports out at origin/main`
 - `refresh-stale-depends.sh`: `N ports done; M left, for the next batch`
 - `refresh-stale-depends.sh`: `gave way to commits after N ports; M left, to do once the commits are loaded`
 
-The `could not raise …` messages are errors and are not ignored.
+The `could not raise …` and `FATAL: could not check … out at origin/main`
+messages are errors and are not ignored.
