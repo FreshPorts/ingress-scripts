@@ -161,12 +161,28 @@ pending_flags ingress    "${CHECKGITFILE%/*}"   >> ${SPOOL}
 # history has it, with the same set of stale dependencies, from the last
 # REFRESH_STALE_DEPENDS_RETRY_DAYS days.
 #
+# The list is written once a night, so it still names ports refreshed since.
+# Say when it was written, and how many of its ports the history shows were
+# tried after that, or the page shows last night's backlog as if it were
+# still there.
+#
 DETAIL="${SPOOLINGDIR}/stale-depends-detail.txt"
 HISTORY="${SPOOLINGDIR}/stale-depends-history.txt"
 
 if [ -s "${DETAIL}" ]
 then
 	STALETOTAL=$(/usr/bin/wc -l < ${DETAIL} | /usr/bin/tr -d ' ')
+	STALEWRITTEN=$(TZ=UTC /usr/bin/stat -f %Sm -t '%Y-%m-%d %H:%M UTC' ${DETAIL})
+
+	if [ -f "${HISTORY}" ]
+	then
+		STALEDONE=$(/usr/bin/awk -F '\t' -v written=$(/usr/bin/stat -f %m ${DETAIL}) '
+			file == 1 { if ($1 + 0 >= written) tried[$2 FS $3] = 1; next }
+			($1 FS $2) in tried { print }
+		' file=1 ${HISTORY} file=2 ${DETAIL} | /usr/bin/wc -l | /usr/bin/tr -d ' ')
+	else
+		STALEDONE=0
+	fi
 
 	case "${REFRESH_STALE_DEPENDS_RETRY_DAYS}" in
 	''|*[!0-9]*)
@@ -202,7 +218,7 @@ then
 		;;
 	esac
 
-	echo "<p>Ports with stale dependencies: ${STALETOTAL}${STALEUNTRIED:+, ${STALEUNTRIED} not tried in the past ${REFRESH_STALE_DEPENDS_RETRY_DAYS} days}${STALEBATCH}</p>" >> ${SPOOL}
+	echo "<p>Ports with stale dependencies at the last comparison (${STALEWRITTEN}): ${STALETOTAL}, ${STALEDONE} refreshed since${STALEUNTRIED:+, ${STALEUNTRIED} not tried in the past ${REFRESH_STALE_DEPENDS_RETRY_DAYS} days}${STALEBATCH}</p>" >> ${SPOOL}
 else
 	echo '<p>Ports with stale dependencies: none listed</p>' >> ${SPOOL}
 fi
