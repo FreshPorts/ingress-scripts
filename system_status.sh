@@ -166,6 +166,12 @@ pending_flags ingress    "${CHECKGITFILE%/*}"   >> ${SPOOL}
 # tried after that, or the page shows last night's backlog as if it were
 # still there.
 #
+# The rest were tried before the list was written, inside the retry window,
+# with the same stale dependencies, so refresh-stale-depends.sh skips them.
+# These are mostly ports which a refresh and make index disagree about, and
+# which come back every night.  Count them too, so the three figures add up
+# to the total and a small "refreshed since" does not look like a stall.
+#
 DETAIL="${SPOOLINGDIR}/stale-depends-detail.txt"
 HISTORY="${SPOOLINGDIR}/stale-depends-history.txt"
 
@@ -187,6 +193,7 @@ then
 	case "${REFRESH_STALE_DEPENDS_RETRY_DAYS}" in
 	''|*[!0-9]*)
 		STALEUNTRIED=
+		STALESKIPPED=
 		;;
 	*)
 		[ -f "${HISTORY}" ] || HISTORY=/dev/null
@@ -195,6 +202,15 @@ then
 			file == 1 { if ($1 + 0 >= oldest) tried[$2 FS $3] = 1; next }
 			($1 FS $2) in tried { next }
 			{ print }
+		' file=1 ${HISTORY} file=2 ${DETAIL} | /usr/bin/wc -l | /usr/bin/tr -d ' ')
+
+		# Skipped: tried in the retry window, with the same stale
+		# dependencies, but not since the list was written.
+		STALESKIPPED=$(/usr/bin/awk -F '\t' -v oldest=$OLDEST -v written=$(/usr/bin/stat -f %m ${DETAIL}) '
+			file == 1 { if ($1 + 0 >= oldest)  tried[$2 FS $3] = 1
+			            if ($1 + 0 >= written) since[$2 FS $3] = 1
+			            next }
+			(($1 FS $2) in tried) && !(($1 FS $2) in since) { print }
 		' file=1 ${HISTORY} file=2 ${DETAIL} | /usr/bin/wc -l | /usr/bin/tr -d ' ')
 		;;
 	esac
@@ -220,14 +236,15 @@ then
 
 	#
 	# A list, one figure per item, so the count found that night is not lost
-	# in a sentence.  The last two items are left out when their setting is
-	# not a number.
+	# in a sentence.  The skipped, waiting and batch items are left out when
+	# their setting is not a number.
 	#
 	{
 		echo '<p>Ports with stale dependencies, where the dependencies in the database differ from the ports INDEX:</p>'
 		echo '<ul>'
 		echo "<li>Found by the nightly comparison at ${STALEWRITTEN}: ${STALETOTAL}</li>"
-		echo "<li>Refreshed since: ${STALEDONE}</li>"
+		echo "<li>Refreshed since that comparison: ${STALEDONE}</li>"
+		[ -n "${STALESKIPPED}" ] && echo "<li>Skipped, already refreshed in the past ${REFRESH_STALE_DEPENDS_RETRY_DAYS} days with the same stale dependencies: ${STALESKIPPED}</li>"
 		[ -n "${STALEUNTRIED}" ] && echo "<li>Waiting to be tried (not tried in the past ${REFRESH_STALE_DEPENDS_RETRY_DAYS} days): ${STALEUNTRIED}</li>"
 		[ -n "${STALEBATCH}" ]   && echo "<li>Batch size: ${STALEBATCH}</li>"
 		echo '</ul>'
