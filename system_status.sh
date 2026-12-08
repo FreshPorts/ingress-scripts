@@ -211,14 +211,27 @@ then
 	*)
 		if [ "${REFRESH_STALE_DEPENDS_UNTIL_DONE}" = 0 ]
 		then
-			STALEBATCH="; one batch of ${REFRESH_STALE_DEPENDS_MAX} a night"
+			STALEBATCH="${REFRESH_STALE_DEPENDS_MAX}, one batch a night"
 		else
-			STALEBATCH="; refreshed in batches of ${REFRESH_STALE_DEPENDS_MAX}"
+			STALEBATCH="${REFRESH_STALE_DEPENDS_MAX}, run one after another until every port has been tried"
 		fi
 		;;
 	esac
 
-	echo "<p>Ports with stale dependencies at the last comparison (${STALEWRITTEN}): ${STALETOTAL}, ${STALEDONE} refreshed since${STALEUNTRIED:+, ${STALEUNTRIED} not tried in the past ${REFRESH_STALE_DEPENDS_RETRY_DAYS} days}${STALEBATCH}</p>" >> ${SPOOL}
+	#
+	# A list, one figure per item, so the count found that night is not lost
+	# in a sentence.  The last two items are left out when their setting is
+	# not a number.
+	#
+	{
+		echo '<p>Ports with stale dependencies, where the dependencies in the database differ from the ports INDEX:</p>'
+		echo '<ul>'
+		echo "<li>Found by the nightly comparison at ${STALEWRITTEN}: ${STALETOTAL}</li>"
+		echo "<li>Refreshed since: ${STALEDONE}</li>"
+		[ -n "${STALEUNTRIED}" ] && echo "<li>Waiting to be tried (not tried in the past ${REFRESH_STALE_DEPENDS_RETRY_DAYS} days): ${STALEUNTRIED}</li>"
+		[ -n "${STALEBATCH}" ]   && echo "<li>Batch size: ${STALEBATCH}</li>"
+		echo '</ul>'
+	} >> ${SPOOL}
 else
 	echo '<p>Ports with stale dependencies: none listed</p>' >> ${SPOOL}
 fi
