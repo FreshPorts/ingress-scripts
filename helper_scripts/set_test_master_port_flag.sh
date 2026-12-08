@@ -16,16 +16,8 @@ then
 	exit 0
 fi
 
-# config.sh files written before this flag existed do not set it.
-TESTMASTERPORTFLAG=${TESTMASTERPORTFLAG:-${BASEDIR}/signals/test_master_port}
-
-if [ -z "$JOBWAITINGFLAG" ]
-then
-	logger -p local3.err -t FreshPorts "$0: JOBWAITINGFLAG is not set in config.sh"
-	exit 1
-fi
-
-# The job's own flag first, so job-waiting.pl finds it when JOBWAITINGFLAG
+# Both flags always have a value: config_defaults.sh sets any config.sh leaves
+# out.  The job's own flag first, so job-waiting.pl finds it when JOBWAITINGFLAG
 # wakes it.
 touch $TESTMASTERPORTFLAG
 touch $JOBWAITINGFLAG

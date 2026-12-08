@@ -85,11 +85,11 @@ sub report {
 
 #
 # config.pm and config_secrets.pm, through GetDBHandle: the two
-# connection types the Perl scripts and modules use.
+# connection types it has, Commits and ReadOnly.
 #
-# Not the Listener type (user_listening): nothing on an ingress host
-# connects with it.  fp-listen is Python, runs on the web host, and logs in
-# with fp-listen.ini, which the web host's check-credentials.sh tests.
+# The listening role is not tested here: fp-listen is Python, runs on the
+# web host, and logs in with fp-listen.ini, which the web host's
+# check-credentials.sh tests.
 #
 sub check_perl {
     my @types = (

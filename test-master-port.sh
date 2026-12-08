@@ -20,10 +20,6 @@ fi
 
 . config.sh
 
-# config.sh files written before this flag existed do not set it.
-# Same path as $FreshPorts::Config::TestMasterPortFlag in config.pm.
-TESTMASTERPORTFLAG=${TESTMASTERPORTFLAG:-${BASEDIR}/signals/test_master_port}
-
 if [ $OFFLINE = 1 ]
 then
 	rm -f ${TESTMASTERPORTFLAG}

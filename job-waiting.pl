@@ -40,20 +40,7 @@ my %Jobs_ingress = (
 #
 # test-master-port.sh runs make on the jail's ports tree, which commit
 # processing changes with git checkout; run from here, it never overlaps one.
-# config.pm files written before TestMasterPortFlag existed do not set it,
-# hence the default.
 #
-# no warnings 'once': -w would otherwise warn "used only once" where config.pm
-# does not set it.
-#
-my $TestMasterPortFlag = do { no warnings 'once'; $FreshPorts::Config::TestMasterPortFlag }
-                      // $FreshPorts::Config::BaseDir . '/signals/test_master_port';
-
-# The same, for refresh-stale-depends.sh: it is in no config.pm yet.  The path
-# matches REFRESHSTALEDEPENDSFLAG in config_defaults.sh.
-my $RefreshStaleDependsFlag = do { no warnings 'once'; $FreshPorts::Config::RefreshStaleDependsFlag }
-                           // $FreshPorts::Config::BaseDir . '/signals/refresh_stale_depends';
-
 my %Jobs_freshports = (
 	$FreshPorts::Config::MovedFileFlag            => 'process_moved.sh',
 	$FreshPorts::Config::NewReposReadyForImport   => 'import_packagesite.py',
@@ -61,7 +48,7 @@ my %Jobs_freshports = (
 	$FreshPorts::Config::RefreshFromIndexFlag     => 'refresh-from-index.sh',
 	$FreshPorts::Config::VuXMLFileFlag            => 'process_vuxml.sh',
 	$FreshPorts::Config::CheckPortsCategoriesFlag => 'missing-port-categories.sh',
-	$TestMasterPortFlag                           => 'test-master-port.sh',
+	$FreshPorts::Config::TestMasterPortFlag       => 'test-master-port.sh',
 	);
 
 #
@@ -78,7 +65,7 @@ my %Jobs_freshports = (
 # again straight away, five times, and then reported as looping.
 #
 my %JobsIdle_freshports = (
-	$RefreshStaleDependsFlag                      => 'refresh-stale-depends.sh',
+	$FreshPorts::Config::RefreshStaleDependsFlag  => 'refresh-stale-depends.sh',
 	);
 
 #

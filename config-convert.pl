@@ -50,6 +50,8 @@ use Cwd ();
 use File::Spec;
 use POSIX qw(strftime);
 
+# password_listening is no longer a setting, but an old config.pm may still
+# have one: keep it a secret, so the converter never copies it into config.pm.
 my %Secret = map { $_ => 1 } qw(password password_listening password_readonly);
 
 # shell variables which are not configuration
