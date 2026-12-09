@@ -139,15 +139,36 @@ done
 # shown with anything but letters, digits, '.', '_' and '-' turned into '?',
 # so nothing can reach the page as HTML.
 #
+# Two or more jobs are shown as a list, one job per item, so the names are
+# not strung out along one line.  None or one stays on the line itself.
+#
 pending_flags() {
 	# $1 = user, $2 = signal directory
 	FLAGS=
 	if [ -d "$2" ]
 	then
+		# one name per line
 		FLAGS=$(/bin/ls -1 "$2" | /usr/bin/grep -v -x -F "${VUXMLMUTEX##*/}" | \
-			/usr/bin/sed 's/[^A-Za-z0-9_.-]/?/g' | /usr/bin/paste -s -d ' ' -)
+			/usr/bin/sed 's/[^A-Za-z0-9_.-]/?/g')
 	fi
-	echo "<p>Pending jobs ($1): ${FLAGS:-none}</p>"
+
+	if [ -z "${FLAGS}" ]
+	then
+		echo "<p>Pending jobs ($1): none</p>"
+		return
+	fi
+
+	FLAGCOUNT=$(echo "${FLAGS}" | /usr/bin/wc -l | /usr/bin/tr -d ' ')
+	if [ "${FLAGCOUNT}" -eq 1 ]
+	then
+		echo "<p>Pending jobs ($1): ${FLAGS}</p>"
+		return
+	fi
+
+	echo "<p>Pending jobs ($1):</p>"
+	echo '<ul>'
+	echo "${FLAGS}" | /usr/bin/sed 's|.*|<li>&</li>|'
+	echo '</ul>'
 }
 
 pending_flags freshports "${JOBWAITINGFLAG%/*}" >> ${SPOOL}
