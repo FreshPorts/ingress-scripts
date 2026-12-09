@@ -96,12 +96,14 @@ export PGUSER=$DBUSER
 # Written here, then put in place, so a failed run leaves the last good list
 # rather than half of one.  SPOOLINGDIR, as with every other temporary file
 # these scripts write.
-new=$(mktemp ${SPOOLINGDIR}/find-mk-uses-ports.XXXXXX) || exit 1
+new=$(mktemp ${SPOOLINGDIR}/find-mk-uses-ports.XXXXXX) || fatal "could not create a file in $SPOOLINGDIR: run this as the freshports user"
 
 trap "rm -f $new" EXIT
 
-# ^C or a kill: leave, and fail.  Removing the file is the EXIT trap's job.
-trap 'exit 1' HUP INT TERM
+# ^C or a kill: say so, leave, and fail.  Removing the file is the EXIT
+# trap's job.  Without the message a run stopped part way leaves only
+# "has started." in the log, and nothing to say why the list was not written.
+trap 'say err "stopped by a signal before writing $OUTPUT"; exit 1' HUP INT TERM
 
 #
 # ON_ERROR_STOP and sslcertmode=disable for the reasons given in
