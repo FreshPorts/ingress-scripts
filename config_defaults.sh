@@ -136,6 +136,12 @@
 # changed since it was last tried.
 : "${REFRESH_STALE_DEPENDS_RETRY_DAYS=30}"
 
+# How far back find-mk-uses-ports.sh looks for commits to Mk/Uses/.  The ports
+# each one may have changed are refreshed with the stale ones above.  No
+# longer than REFRESH_STALE_DEPENDS_RETRY_DAYS, or a port is refreshed twice
+# for the same commit; find-mk-uses-ports.sh refuses to run if it is.
+: "${REFRESH_MK_USES_DAYS=7}"
+
 : "${CHECKPORTSCATEGORIESFILE=${BASEDIR}/signals/check_port_categories}"
 
 # periodic/hourly/120.fp_test_master_port_make raises this so that

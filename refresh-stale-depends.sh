@@ -21,6 +21,12 @@
 #
 # docs/stale-depends.md has diagrams of the whole flow.
 #
+# It also refreshes the ports find-mk-uses-ports.sh lists in
+# mk-uses-detail.txt: those a recent commit to Mk/Uses/ may have changed
+# (FreshPorts/freshports#131).  That list has the same shape as
+# stale-depends-detail.txt, so the two are read as one, and everything below
+# applies to both.  Where a port is in both, its reasons are joined.
+#
 # Some ports are listed however often they are refreshed, because the refresh
 # and make index disagree about them.  Without a memory of what has been tried
 # those would fill the batch every night.  So REFRESH_STALE_DEPENDS_HISTORY
@@ -70,24 +76,37 @@ do
 done
 
 DETAIL="${SPOOLINGDIR}/stale-depends-detail.txt"
+MKUSES="${SPOOLINGDIR}/mk-uses-detail.txt"
 HISTORY="${SPOOLINGDIR}/stale-depends-history.txt"
 
 # The queue of commits waiting to be loaded, which this gives way to.
 INCOMING="${INGRESS_MSGDIR}/incoming"
 
-if [ ! -s $DETAIL ]
+# Either list may be missing: a host which has never run one of the scripts
+# which write them.
+lists=''
+for file in $DETAIL $MKUSES
+do
+	if [ -s $file ]
+	then
+		lists="$lists $file"
+	fi
+done
+
+if [ -z "$lists" ]
 then
-	say notice "found nothing to do in $DETAIL"
+	say notice "found nothing to do in $DETAIL or $MKUSES"
 	exit 0
 fi
 
+wanted=$(mktemp ${SPOOLINGDIR}/refresh-stale-depends-wanted.XXXXXX) || exit 1
 eligible=$(mktemp ${SPOOLINGDIR}/refresh-stale-depends-eligible.XXXXXX) || exit 1
 batch=$(mktemp  ${SPOOLINGDIR}/refresh-stale-depends-batch.XXXXXX)  || exit 1
 list=$(mktemp   ${SPOOLINGDIR}/refresh-stale-depends-list.XXXXXX)   || exit 1
 output=$(mktemp ${SPOOLINGDIR}/refresh-stale-depends-output.XXXXXX) || exit 1
 new=$(mktemp    ${SPOOLINGDIR}/refresh-stale-depends-new.XXXXXX)    || exit 1
 
-trap "rm -f $eligible $batch $list $output $new" EXIT
+trap "rm -f $wanted $eligible $batch $list $output $new" EXIT
 
 # ^C or a kill: leave, and fail.  Removing the files is the EXIT trap's job.
 trap 'exit 1' HUP INT TERM
@@ -98,6 +117,17 @@ now=$(/bin/date +%s)
 oldest=$(( now - REFRESH_STALE_DEPENDS_RETRY_DAYS * 86400 ))
 
 #
+# The two lists as one, a line per port, in the order the ports first
+# appear: stale dependencies first.  A port in both gets one line, with the
+# reasons from each, so it is refreshed once, and remembered with both.
+#
+awk -F '\t' '
+	!($1 in why) { order[++n] = $1; why[$1] = $2; next }
+	             { why[$1] = why[$1] " " $2 }
+	END          { for (i = 1; i <= n; i++) print order[i] FS why[order[i]] }
+' $lists > $wanted || fatal 'could not read the lists of ports'
+
+#
 # The ports not tried recently, all of them, so the number left after this
 # batch is known.  file, not NR == FNR: that would take the detail file for
 # the history when the history is empty.
@@ -106,14 +136,14 @@ awk -F '\t' -v oldest=$oldest '
 	file == 1 { if ($1 + 0 >= oldest) tried[$2 FS $3] = 1; next }
 	($1 FS $2) in tried { next }
 	{ print }
-' file=1 $HISTORY file=2 $DETAIL > $eligible || fatal 'could not choose the ports to refresh'
+' file=1 $HISTORY file=2 $wanted > $eligible || fatal 'could not choose the ports to refresh'
 
 # not head -n: it refuses -n 0, and 0 means refresh nothing
 awk -v max=$REFRESH_STALE_DEPENDS_MAX 'NR <= max + 0' $eligible > $batch || fatal 'could not choose the ports to refresh'
 
 if [ ! -s $batch ]
 then
-	say notice "nothing to refresh: every port in $DETAIL was tried in the last $REFRESH_STALE_DEPENDS_RETRY_DAYS days, or the limit is 0"
+	say notice "nothing to refresh: every port in $DETAIL and $MKUSES was tried in the last $REFRESH_STALE_DEPENDS_RETRY_DAYS days, or the limit is 0"
 	exit 0
 fi
 
@@ -144,10 +174,10 @@ then
 	fatal "could not check $JAILPORTS out at origin/main"
 fi
 
-total=$(wc -l     < $DETAIL   | tr -d ' ')
+total=$(wc -l     < $wanted   | tr -d ' ')
 untried=$(wc -l   < $eligible | tr -d ' ')
 count=$(wc -l     < $list     | tr -d ' ')
-say notice "refreshing $count of the $total ports in $DETAIL"
+say notice "refreshing $count of the $total ports in $DETAIL and $MKUSES"
 
 ${SCRIPTDIR}/refresh-listed-ports.pl --depends --yield-to $INCOMING $list > $output 2>&1
 RESULT=$?

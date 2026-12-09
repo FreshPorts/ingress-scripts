@@ -199,6 +199,20 @@ then
 		touch ${JOBWAITINGFLAG}
 	fi
 
+	#
+	# Ports a recent commit to Mk/Uses/ may have changed: see
+	# find-mk-uses-ports.sh.  refresh-stale-depends.sh refreshes them along
+	# with the stale ones.  This list comes from the database alone, not the
+	# INDEX, so it is not held back when refresh.txt was refused.  A failure
+	# is logged there, and leaves the last list in place.
+	#
+	if ${SCRIPTDIR}/find-mk-uses-ports.sh && [ -s ${SPOOLINGDIR}/mk-uses-detail.txt ]
+	then
+		logger -p local3.notice -t FreshPorts $0 scheduling a refresh of ports changed by commits to Mk/Uses/
+		touch ${REFRESHSTALEDEPENDSFLAG}
+		touch ${JOBWAITINGFLAG}
+	fi
+
 	if [ $RESULT = 0 ]
 	then
 		#
