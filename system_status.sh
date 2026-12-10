@@ -179,8 +179,16 @@ pending_flags ingress    "${CHECKGITFILE%/*}"   >> ${SPOOL}
 # dependencies, and how many refresh-stale-depends.sh has yet to try.  "Not
 # yet tried" is worked out as refresh-stale-depends.sh does it, and this awk
 # must stay the same as the one there: a port counts as tried when the
-# history has it, with the same set of stale dependencies, from the last
+# history has it, with the same reasons, from the last
 # REFRESH_STALE_DEPENDS_RETRY_DAYS days.
+#
+# The reasons are not always just the stale dependencies.  A port which is
+# also in mk-uses-detail.txt (find-mk-uses-ports.sh: its USES were changed
+# by a recent commit to Mk/Uses/) is refreshed once, and remembered with the
+# reasons from both lists, joined.  stale_wanted, below, joins them the same
+# way, so such a port is counted as refreshed or skipped, and not shown as
+# waiting forever.  It counts only the ports in the stale-dependencies list:
+# the Mk/Uses ports are not stale dependencies, and are not counted here.
 #
 # The list is written once a night, so it still names ports refreshed since.
 # Say when it was written, and how many of its ports the history shows were
@@ -194,7 +202,32 @@ pending_flags ingress    "${CHECKGITFILE%/*}"   >> ${SPOOL}
 # to the total and a small "refreshed since" does not look like a stall.
 #
 DETAIL="${SPOOLINGDIR}/stale-depends-detail.txt"
+MKUSES="${SPOOLINGDIR}/mk-uses-detail.txt"
 HISTORY="${SPOOLINGDIR}/stale-depends-history.txt"
+
+# Missing or empty on a host which has never run find-mk-uses-ports.sh: then
+# only the stale-dependencies list is read, as before.
+if [ -s "${MKUSES}" ]
+then
+	MKUSESLIST=${MKUSES}
+else
+	MKUSESLIST=
+fi
+
+#
+# The ports in the stale-dependencies list, one line each: the port, a tab,
+# and its reasons, joined as refresh-stale-depends.sh joins them (its awk
+# which writes $wanted): stale dependencies first, then the Mk/Uses reasons.
+#
+stale_wanted() {
+	/usr/bin/awk -F '\t' '
+		FILENAME == detail { indetail[$1] = 1 }
+		!($1 in why) { order[++n] = $1; why[$1] = $2; next }
+		             { why[$1] = why[$1] " " $2 }
+		END          { for (i = 1; i <= n; i++)
+		                   if (order[i] in indetail) print order[i] FS why[order[i]] }
+	' detail=${DETAIL} ${DETAIL} ${MKUSESLIST}
+}
 
 if [ -s "${DETAIL}" ]
 then
@@ -203,10 +236,10 @@ then
 
 	if [ -f "${HISTORY}" ]
 	then
-		STALEDONE=$(/usr/bin/awk -F '\t' -v written=$(/usr/bin/stat -f %m ${DETAIL}) '
+		STALEDONE=$(stale_wanted | /usr/bin/awk -F '\t' -v written=$(/usr/bin/stat -f %m ${DETAIL}) '
 			file == 1 { if ($1 + 0 >= written) tried[$2 FS $3] = 1; next }
 			($1 FS $2) in tried { print }
-		' file=1 ${HISTORY} file=2 ${DETAIL} | /usr/bin/wc -l | /usr/bin/tr -d ' ')
+		' file=1 ${HISTORY} file=2 - | /usr/bin/wc -l | /usr/bin/tr -d ' ')
 	else
 		STALEDONE=0
 	fi
@@ -219,20 +252,20 @@ then
 	*)
 		[ -f "${HISTORY}" ] || HISTORY=/dev/null
 		OLDEST=$(( $(/bin/date +%s) - REFRESH_STALE_DEPENDS_RETRY_DAYS * 86400 ))
-		STALEUNTRIED=$(/usr/bin/awk -F '\t' -v oldest=$OLDEST '
+		STALEUNTRIED=$(stale_wanted | /usr/bin/awk -F '\t' -v oldest=$OLDEST '
 			file == 1 { if ($1 + 0 >= oldest) tried[$2 FS $3] = 1; next }
 			($1 FS $2) in tried { next }
 			{ print }
-		' file=1 ${HISTORY} file=2 ${DETAIL} | /usr/bin/wc -l | /usr/bin/tr -d ' ')
+		' file=1 ${HISTORY} file=2 - | /usr/bin/wc -l | /usr/bin/tr -d ' ')
 
-		# Skipped: tried in the retry window, with the same stale
-		# dependencies, but not since the list was written.
-		STALESKIPPED=$(/usr/bin/awk -F '\t' -v oldest=$OLDEST -v written=$(/usr/bin/stat -f %m ${DETAIL}) '
+		# Skipped: tried in the retry window, with the same reasons, but
+		# not since the list was written.
+		STALESKIPPED=$(stale_wanted | /usr/bin/awk -F '\t' -v oldest=$OLDEST -v written=$(/usr/bin/stat -f %m ${DETAIL}) '
 			file == 1 { if ($1 + 0 >= oldest)  tried[$2 FS $3] = 1
 			            if ($1 + 0 >= written) since[$2 FS $3] = 1
 			            next }
 			(($1 FS $2) in tried) && !(($1 FS $2) in since) { print }
-		' file=1 ${HISTORY} file=2 ${DETAIL} | /usr/bin/wc -l | /usr/bin/tr -d ' ')
+		' file=1 ${HISTORY} file=2 - | /usr/bin/wc -l | /usr/bin/tr -d ' ')
 		;;
 	esac
 
