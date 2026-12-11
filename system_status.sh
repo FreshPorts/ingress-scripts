@@ -179,8 +179,9 @@ pending_flags ingress    "${CHECKGITFILE%/*}"   >> ${SPOOL}
 # dependencies, and how many refresh-stale-depends.sh has yet to try.  "Not
 # yet tried" is worked out as refresh-stale-depends.sh does it, and this awk
 # must stay the same as the one there: a port counts as tried when the
-# history has it, with the same reasons, from the last
-# REFRESH_STALE_DEPENDS_RETRY_DAYS days.
+# history, from the last REFRESH_STALE_DEPENDS_RETRY_DAYS days, has every
+# one of its reasons for it, each looked up on its own.  The top of
+# refresh-stale-depends.sh says why.
 #
 # The reasons are not always just the stale dependencies.  A port which is
 # also in mk-uses-detail.txt (find-mk-uses-ports.sh: its USES were changed
@@ -196,7 +197,7 @@ pending_flags ingress    "${CHECKGITFILE%/*}"   >> ${SPOOL}
 # still there.
 #
 # The rest were tried before the list was written, inside the retry window,
-# with the same stale dependencies, so refresh-stale-depends.sh skips them.
+# for the same reasons, so refresh-stale-depends.sh skips them.
 # These are mostly ports which a refresh and make index disagree about, and
 # which come back every night.  Count them too, so the three figures add up
 # to the total and a small "refreshed since" does not look like a stall.
@@ -229,43 +230,66 @@ stale_wanted() {
 	' detail=${DETAIL} ${DETAIL} ${MKUSESLIST}
 }
 
+#
+# The three counts, from stale_wanted on standard input and the history:
+#   untried  not tried in the retry window (as refresh-stale-depends.sh)
+#   done     tried, and the history has the port since the list was written
+#   skipped  tried, but not since the list was written
+# Every port is in exactly one, so the three add up to the total.
+#
+# $1 = the oldest history time in the retry window, $2 = when the list was
+# written, $3 = which count to print.
+#
+stale_count() {
+	/usr/bin/awk -F '\t' -v oldest=$1 -v written=$2 -v want=$3 '
+		function tried_all(port, reasons,    n, r, i) {
+			n = split(reasons, r, " ")
+			if (n == 0)
+				return port in tried_port
+			for (i = 1; i <= n; i++)
+				if (!((port FS r[i]) in tried))
+					return 0
+			return 1
+		}
+		file == 1 { if ($1 + 0 >= oldest) {
+		                tried_port[$2] = 1
+		                n = split($3, r, " ")
+		                for (i = 1; i <= n; i++)
+		                    tried[$2 FS r[i]] = 1
+		            }
+		            if ($1 + 0 >= written) since[$2] = 1
+		            next }
+		{
+			if (!tried_all($1, $2))  kind = "untried"
+			else if ($1 in since)    kind = "done"
+			else                     kind = "skipped"
+			if (kind == want) count++
+		}
+		END { print count + 0 }
+	' file=1 ${HISTORY} file=2 -
+}
+
 if [ -s "${DETAIL}" ]
 then
 	STALETOTAL=$(/usr/bin/wc -l < ${DETAIL} | /usr/bin/tr -d ' ')
 	STALEWRITTEN=$(TZ=UTC /usr/bin/stat -f %Sm -t '%Y-%m-%d %H:%M UTC' ${DETAIL})
 
-	if [ -f "${HISTORY}" ]
-	then
-		STALEDONE=$(stale_wanted | /usr/bin/awk -F '\t' -v written=$(/usr/bin/stat -f %m ${DETAIL}) '
-			file == 1 { if ($1 + 0 >= written) tried[$2 FS $3] = 1; next }
-			($1 FS $2) in tried { print }
-		' file=1 ${HISTORY} file=2 - | /usr/bin/wc -l | /usr/bin/tr -d ' ')
-	else
-		STALEDONE=0
-	fi
+	[ -f "${HISTORY}" ] || HISTORY=/dev/null
+	WRITTEN=$(/usr/bin/stat -f %m ${DETAIL})
 
 	case "${REFRESH_STALE_DEPENDS_RETRY_DAYS}" in
 	''|*[!0-9]*)
+		# Without a retry window, only "since the list was written"
+		# can be worked out: count from then.
+		STALEDONE=$(stale_wanted | stale_count ${WRITTEN} ${WRITTEN} done)
 		STALEUNTRIED=
 		STALESKIPPED=
 		;;
 	*)
-		[ -f "${HISTORY}" ] || HISTORY=/dev/null
 		OLDEST=$(( $(/bin/date +%s) - REFRESH_STALE_DEPENDS_RETRY_DAYS * 86400 ))
-		STALEUNTRIED=$(stale_wanted | /usr/bin/awk -F '\t' -v oldest=$OLDEST '
-			file == 1 { if ($1 + 0 >= oldest) tried[$2 FS $3] = 1; next }
-			($1 FS $2) in tried { next }
-			{ print }
-		' file=1 ${HISTORY} file=2 - | /usr/bin/wc -l | /usr/bin/tr -d ' ')
-
-		# Skipped: tried in the retry window, with the same reasons, but
-		# not since the list was written.
-		STALESKIPPED=$(stale_wanted | /usr/bin/awk -F '\t' -v oldest=$OLDEST -v written=$(/usr/bin/stat -f %m ${DETAIL}) '
-			file == 1 { if ($1 + 0 >= oldest)  tried[$2 FS $3] = 1
-			            if ($1 + 0 >= written) since[$2 FS $3] = 1
-			            next }
-			(($1 FS $2) in tried) && !(($1 FS $2) in since) { print }
-		' file=1 ${HISTORY} file=2 - | /usr/bin/wc -l | /usr/bin/tr -d ' ')
+		STALEDONE=$(stale_wanted    | stale_count ${OLDEST} ${WRITTEN} done)
+		STALEUNTRIED=$(stale_wanted | stale_count ${OLDEST} ${WRITTEN} untried)
+		STALESKIPPED=$(stale_wanted | stale_count ${OLDEST} ${WRITTEN} skipped)
 		;;
 	esac
 

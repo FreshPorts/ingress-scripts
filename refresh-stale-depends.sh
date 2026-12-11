@@ -30,10 +30,20 @@
 # Some ports are listed however often they are refreshed, because the refresh
 # and make index disagree about them.  Without a memory of what has been tried
 # those would fill the batch every night.  So REFRESH_STALE_DEPENDS_HISTORY
-# holds a line for each port tried: when, the port, and the dependencies which
-# were stale, tab separated.  A port is tried again when that set of stale
-# dependencies changes, or after REFRESH_STALE_DEPENDS_RETRY_DAYS, which also
-# gives another chance to a port whose refresh failed.
+# holds a line for each port tried: when, the port, and its reasons (the
+# dependencies which were stale, and the Mk/Uses commits), tab separated.
+# A port is tried again when it has a reason the history does not have for
+# it, or after REFRESH_STALE_DEPENDS_RETRY_DAYS, which also gives another
+# chance to a port whose refresh failed.
+#
+# Each reason is looked up on its own, not the reasons as one string.  A
+# port's reasons can shrink without anything new happening: a Mk/Uses
+# commit drops out of find-mk-uses-ports.sh's REFRESH_MK_USES_DAYS, or one
+# of several stale dependencies clears.  Compared as one string, the shorter
+# list would look new, and the port would be refreshed again for nothing.
+# The reasons can come from more than one history line: a port refreshed
+# for one Mk/Uses commit on Monday and for another on Tuesday has been tried
+# for both.
 #
 # config.sh is sourced by absolute path because job-waiting.pl runs this with
 # whatever working directory it happens to have.
@@ -132,9 +142,30 @@ awk -F '\t' '
 # batch is known.  file, not NR == FNR: that would take the detail file for
 # the history when the history is empty.
 #
+# A port has been tried when the history, within the retry window, has
+# every one of its reasons for it (see the top of this script).  A port with
+# no reasons, which neither list should produce, counts as tried when the
+# history has the port at all.  system_status.sh counts the same way, and
+# its awk must stay the same as this one.
+#
 awk -F '\t' -v oldest=$oldest '
-	file == 1 { if ($1 + 0 >= oldest) tried[$2 FS $3] = 1; next }
-	($1 FS $2) in tried { next }
+	function tried_all(port, reasons,    n, r, i) {
+		n = split(reasons, r, " ")
+		if (n == 0)
+			return port in tried_port
+		for (i = 1; i <= n; i++)
+			if (!((port FS r[i]) in tried))
+				return 0
+		return 1
+	}
+	file == 1 { if ($1 + 0 >= oldest) {
+	                tried_port[$2] = 1
+	                n = split($3, r, " ")
+	                for (i = 1; i <= n; i++)
+	                    tried[$2 FS r[i]] = 1
+	            }
+	            next }
+	tried_all($1, $2) { next }
 	{ print }
 ' file=1 $HISTORY file=2 $wanted > $eligible || fatal 'could not choose the ports to refresh'
 

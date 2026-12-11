@@ -112,8 +112,11 @@ then runs `job-waiting.pl`. The order matters: a flag raised while
 
 1. Removes its own flag first, so a flag raised while it runs is kept.
 2. Picks the ports from the detail file that were not tried within
-   `REFRESH_STALE_DEPENDS_RETRY_DAYS`, keyed on the port and its set of stale
-   dependencies. The first `REFRESH_STALE_DEPENDS_MAX` of them form the batch.
+   `REFRESH_STALE_DEPENDS_RETRY_DAYS`. A port counts as tried when the history
+   has each of its reasons (stale dependencies, Mk/Uses commits) for it,
+   looked up one at a time, so a list of reasons which only got shorter does
+   not make the port new again. The first `REFRESH_STALE_DEPENDS_MAX` of them
+   form the batch.
 3. Checks the freshports jail's ports tree out at `origin/main`, with
    `sudo git-checkout.sh`, the script and sudo entry commit processing uses.
    Without this the refresh reads the tree as the last commit loaded left
