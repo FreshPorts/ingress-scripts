@@ -25,28 +25,44 @@ PKGMESSAGE=$3
 cd ${REPO_PATH}/${PORT}
 
 #
-# `make extract` has to fetch the distfile.  If that fails, there is no
-# pkg-message and the caller stores none.  This used to fail silently: all
-# output went to /dev/null and the script still exited 0, so for years only
-# the r720-02 jail, the one with a resolv.conf, produced these messages.
-# Now the last lines of make's output go to stderr, which port.pm writes
-# to the commit's processing log, and the script exits 1.
+# Nearly every such port builds its message with SUB_FILES: the apply-slist
+# target in Mk/bsd.port.mk runs sed over files/<name>.in and writes the
+# result to WRKDIR.  That needs only the ports tree and an existing WRKDIR,
+# not the distfile, so try it first, without fetching anything.  This used
+# to run `make extract apply-slist`, which fetched every distfile just to
+# create WRKDIR: 78.5 GB for the 1,659 such ports in December 2026.  For
+# the ports compared then, the message was identical either way.
+#
+# A few ports write the message from the extracted source instead, e.g.
+# sysutils/storcli in post-extract.  When apply-slist leaves no message,
+# fall back to `make extract apply-slist`, which fetches the distfile.
+#
+# If that fails too, there is no pkg-message and the caller stores none.
+# That used to fail silently: all output went to /dev/null and the script
+# still exited 0.  Now the last lines of make's output go to stderr, which
+# port.pm writes to the commit's processing log, and the script exits 1.
 # See https://github.com/FreshPorts/ingress-scripts/issues/6
 #
 MAKEOUTPUT=$(mktemp -t make-pkg-message-in)
 STATUS=0
 
-${MAKE} extract apply-slist -DNO_DIALOG > ${MAKEOUTPUT} 2>&1
-if [ $? -eq 0 ]
+/bin/mkdir -p $(${MAKE} -V WRKDIR)
+${MAKE} apply-slist -DNO_DIALOG > ${MAKEOUTPUT} 2>&1
+
+if [ ! -r $PKGMESSAGE ]
 then
-  if [ -r $PKGMESSAGE ]
+  ${MAKE} extract apply-slist -DNO_DIALOG > ${MAKEOUTPUT} 2>&1
+  if [ $? -ne 0 ]
   then
-    cat $PKGMESSAGE
+    STATUS=1
+    echo "make-pkg-message-in.sh: make extract apply-slist failed for ${PORT}; last lines:" >&2
+    tail -n 10 ${MAKEOUTPUT} >&2
   fi
-else
-  STATUS=1
-  echo "make-pkg-message-in.sh: make extract apply-slist failed for ${PORT}; last lines:" >&2
-  tail -n 10 ${MAKEOUTPUT} >&2
+fi
+
+if [ -r $PKGMESSAGE ]
+then
+  cat $PKGMESSAGE
 fi
 
 rm -f ${MAKEOUTPUT}
