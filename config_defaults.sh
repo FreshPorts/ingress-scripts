@@ -159,6 +159,13 @@
 : "${FRESHPORTS_JAIL_BASE_DIR=/jails/${FRESHPORTS_JAIL_NAME}}"
 : "${FRESHPORTS_JAIL_MASTER_PORT_SCRIPT=/make-master-port-test.sh}"
 
+# prune-distfiles.sh, run daily by periodic, deletes distfiles the freshports
+# jail fetched more than this many days ago.  The jail fetches them to build
+# generated pkg-messages and keeps them, so a refresh soon after does not
+# fetch again (ingress-scripts#6).  0 turns pruning off.
+: "${PRUNE_DISTFILES_DAYS=30}"
+: "${PRUNE_DISTFILES_DIR=${FRESHPORTS_JAIL_BASE_DIR}/usr/ports/distfiles}"
+
 # The jail in which the INDEX is generated.  It has perl installed, which
 # make index needs and the freshports jail does not.  It carries its own
 # ports tree, synchronised with the freshports one; compare-index.sh checks
