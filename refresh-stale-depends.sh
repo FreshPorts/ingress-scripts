@@ -27,6 +27,14 @@
 # stale-depends-detail.txt, so the two are read as one, and everything below
 # applies to both.  Where a port is in both, its reasons are joined.
 #
+# A third list, pkg-message-detail.txt, is written only when asked for:
+# refresh-generated-pkg-messages.sh lists there every port whose pkg-message
+# is generated, so the refresh stores it (ingress-scripts#6).  It too is read
+# with the others.  Unlike them it is not written again each night, so once
+# every port in it has been tried, this removes it; otherwise its ports would
+# come back when the history forgets them, REFRESH_STALE_DEPENDS_RETRY_DAYS
+# later.
+#
 # Some ports are listed however often they are refreshed, because the refresh
 # and make index disagree about them.  Without a memory of what has been tried
 # those would fill the batch every night.  So REFRESH_STALE_DEPENDS_HISTORY
@@ -87,6 +95,7 @@ done
 
 DETAIL="${SPOOLINGDIR}/stale-depends-detail.txt"
 MKUSES="${SPOOLINGDIR}/mk-uses-detail.txt"
+PKGMESSAGE="${SPOOLINGDIR}/pkg-message-detail.txt"
 HISTORY="${SPOOLINGDIR}/stale-depends-history.txt"
 
 # The queue of commits waiting to be loaded, which this gives way to.
@@ -95,7 +104,7 @@ INCOMING="${INGRESS_MSGDIR}/incoming"
 # Either list may be missing: a host which has never run one of the scripts
 # which write them.
 lists=''
-for file in $DETAIL $MKUSES
+for file in $DETAIL $MKUSES $PKGMESSAGE
 do
 	if [ -s $file ]
 	then
@@ -105,7 +114,7 @@ done
 
 if [ -z "$lists" ]
 then
-	say notice "found nothing to do in $DETAIL or $MKUSES"
+	say notice "found nothing to do in $DETAIL, $MKUSES or $PKGMESSAGE"
 	exit 0
 fi
 
@@ -169,12 +178,26 @@ awk -F '\t' -v oldest=$oldest '
 	{ print }
 ' file=1 $HISTORY file=2 $wanted > $eligible || fatal 'could not choose the ports to refresh'
 
+#
+# pkg-message-detail.txt is done with once none of its ports is left to try.
+# A port counts as left while it is eligible for any reason, which can keep
+# the list a batch or a night longer than needed, never shorter.
+#
+if [ -s $PKGMESSAGE ] && ! awk -F '\t' '
+	FNR == NR  { listed[$1] = 1; next }
+	$1 in listed { found = 1; exit }
+	END        { exit !found }
+' $PKGMESSAGE $eligible
+then
+	rm -f $PKGMESSAGE && say notice "every port in $PKGMESSAGE has been tried; removed it"
+fi
+
 # not head -n: it refuses -n 0, and 0 means refresh nothing
 awk -v max=$REFRESH_STALE_DEPENDS_MAX 'NR <= max + 0' $eligible > $batch || fatal 'could not choose the ports to refresh'
 
 if [ ! -s $batch ]
 then
-	say notice "nothing to refresh: every port in $DETAIL and $MKUSES was tried in the last $REFRESH_STALE_DEPENDS_RETRY_DAYS days, or the limit is 0"
+	say notice "nothing to refresh: every port in the lists was tried in the last $REFRESH_STALE_DEPENDS_RETRY_DAYS days, or the limit is 0"
 	exit 0
 fi
 
@@ -208,7 +231,7 @@ fi
 total=$(wc -l     < $wanted   | tr -d ' ')
 untried=$(wc -l   < $eligible | tr -d ' ')
 count=$(wc -l     < $list     | tr -d ' ')
-say notice "refreshing $count of the $total ports in $DETAIL and $MKUSES"
+say notice "refreshing $count of the $total ports in$lists"
 
 ${SCRIPTDIR}/refresh-listed-ports.pl --depends --yield-to $INCOMING $list > $output 2>&1
 RESULT=$?

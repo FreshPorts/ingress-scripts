@@ -124,6 +124,13 @@
 # job-waiting.pl notices it and runs refresh-stale-depends.sh.
 : "${REFRESHSTALEDEPENDSFLAG=${BASEDIR}/signals/refresh_stale_depends}"
 
+# Raised by hand, with JOBWAITINGFLAG, to refresh every port whose
+# pkg-message is generated (ingress-scripts#6).  job-waiting.pl notices it
+# and runs refresh-generated-pkg-messages.sh, which lists those ports for
+# refresh-stale-depends.sh.  Same path as
+# $FreshPorts::Config::RefreshGeneratedPkgMessagesFlag in config_defaults.pm.
+: "${REFRESHGENERATEDPKGMESSAGESFLAG=${BASEDIR}/signals/refresh_generated_pkg_messages}"
+
 # How many ports refresh-stale-depends.sh refreshes in one run.  0 for none.
 # With REFRESH_STALE_DEPENDS_UNTIL_DONE=1, one batch: it runs again after each.
 : "${REFRESH_STALE_DEPENDS_MAX=200}"

@@ -64,8 +64,15 @@ my %Jobs_freshports = (
 # Run in the loop above, an idle job which leaves its flag up would be run
 # again straight away, five times, and then reported as looping.
 #
+#
+# refresh-generated-pkg-messages.sh does not refresh anything itself: it
+# lists ports for refresh-stale-depends.sh and raises its flag.  It is an
+# idle job because it checks the jail's ports tree out at head and runs make
+# on it, which must not overlap a commit.
+#
 my %JobsIdle_freshports = (
-	$FreshPorts::Config::RefreshStaleDependsFlag  => 'refresh-stale-depends.sh',
+	$FreshPorts::Config::RefreshStaleDependsFlag         => 'refresh-stale-depends.sh',
+	$FreshPorts::Config::RefreshGeneratedPkgMessagesFlag => 'refresh-generated-pkg-messages.sh',
 	);
 
 #
