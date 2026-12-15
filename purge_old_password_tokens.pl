@@ -32,7 +32,7 @@ my $row;
 my $rowcount;
 
 #
-# get a list of unrefreshed ports which have been in the db more than 10 minutes
+# Password-reset tokens more than 2 days old: user_password_reset_purge()
 #
 
 $sql = "SELECT user_password_reset_purge() as rowcount";
@@ -46,9 +46,28 @@ $rowcount = $row->{rowcount};
 
 $sth->finish();
 
+#
+# Login cookies unused for 120 days: user_cookie_purge().  The website
+# already refuses them (user_fetch_by_cookie()); without this they would
+# stay in user_cookie for ever.  Each login adds a row, and only logging
+# out, a password change or reset, or a first second factor removes one.
+#
+
+$sql = "SELECT user_cookie_purge() as rowcount";
+$sth = $dbh->prepare($sql);
+$sth->execute ||
+        die "Could not execute SQL $sql ... maybe invalid?";
+
+$row=$sth->fetchrow_hashref();
+
+my $cookies = $row->{rowcount};
+
+$sth->finish();
+
 $dbh->commit();
 
 $dbh->disconnect();
 
 FreshPorts::Utilities::InitSyslog();
 Sys::Syslog::syslog('notice', "number of expired password tokens purged: " . $rowcount);
+Sys::Syslog::syslog('notice', "number of login cookies unused for 120 days purged: " . $cookies);
