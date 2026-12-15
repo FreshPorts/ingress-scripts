@@ -41,6 +41,68 @@ echo '<p>Commits processed in the past 3 minutes: '  $PROCESSED_3MIN  '</p>' >> 
 echo '<p>git commit checking status: '  $COMMITS     '</p>' >> ${SPOOL}
 echo '<p>xml processing status:      '  $PROCESSING  '</p>' >> ${SPOOL}
 
+#
+# The commit freshports.sh is loading now, if any: load_xml_into_db.pl's
+# command line names the XML, which stays in incoming/ until the load is
+# done.  From the process list, as for job-waiting.pl below, so it cannot be
+# out of date.  While a commit loads, the idle jobs wait (job-waiting.pl
+# runs them only when incoming/ is empty), so this says what they wait for.
+#
+# Nothing from the XML reaches the page unchecked: the file name must look
+# like the ones git-to-freshports-xml.py writes, the hash must be 40 hex
+# digits, the repository one of ours, and the subject has < and > removed.
+# The subject comes from an XML attribute, so its & " and ' are already
+# entities, which HTML shows as they are.
+#
+LOAD=
+LOADPID=$(/bin/pgrep -o -f 'load_xml_into_db\.pl [^ ]+\.xml')
+if [ -n "${LOADPID}" ]
+then
+	# "seconds-running /path/to/file.xml"
+	LOAD=$(/bin/ps -o etimes= -o command= -p ${LOADPID} | /usr/bin/awk '{
+		for (i = 2; i <= NF; i++)
+			if ($i ~ /\.xml$/) {
+				print $1, $i
+				exit
+			}
+	}')
+fi
+
+LOADXML=${LOAD#* }
+if [ -n "${LOAD}" ] && echo "${LOADXML##*/}" | /usr/bin/grep -q -E '^[0-9]{4}(\.[0-9]+){6}\.[0-9a-f]{40}\.xml$' && [ -r "${LOADXML}" ]
+then
+	LOADELAPSED=${LOAD%% *}
+	LOADSTARTED=$(/bin/date -u -r $(( $(/bin/date +%s) - LOADELAPSED )) '+%Y-%m-%d %H:%M:%S%z')
+	LOADHOURS=$(( LOADELAPSED / 3600 ))
+	LOADMINUTES=$(( LOADELAPSED % 3600 / 60 ))
+
+	# the <COMMIT .../> line: Hash, HashShort, Subject, Repository
+	COMMITLINE=$(/usr/bin/grep -m 1 '<COMMIT ' "${LOADXML}")
+	attr() {
+		echo "${COMMITLINE}" | /usr/bin/sed -n "s/.* $1=\"\([^\"]*\)\".*/\1/p"
+	}
+	HASH=$(attr Hash)
+	HASHSHORT=$(attr HashShort)
+	REPO=$(attr Repository)
+	SUBJECT=$(attr Subject | /usr/bin/tr -d '<>' | /usr/bin/cut -c 1-120)
+	FILES=$(/usr/bin/grep -c '<FILE ' "${LOADXML}")
+	if [ "${FILES}" = 1 ]; then FILES="1 file"; else FILES="${FILES} files"; fi
+
+	case "${REPO}" in
+		ports|src|doc) ;;
+		*) REPO= ;;
+	esac
+
+	if echo "${HASH}" | /usr/bin/grep -q -E '^[0-9a-f]{40}$' && echo "${HASHSHORT}" | /usr/bin/grep -q -E '^[0-9a-f]+$' && [ -n "${REPO}" ]
+	then
+		echo "<p class=\"in-progress\">Loading commit <a href=\"https://cgit.freebsd.org/${REPO}/commit/?id=${HASH}\">${HASHSHORT}</a> (${REPO}, ${FILES}): ${SUBJECT}; since ${LOADSTARTED} (${LOADHOURS} hours ${LOADMINUTES} minutes)</p>" >> ${SPOOL}
+	else
+		echo "<p class=\"in-progress\">Loading commit: ${LOADXML##*/}, since ${LOADSTARTED} (${LOADHOURS} hours ${LOADMINUTES} minutes)</p>" >> ${SPOOL}
+	fi
+else
+	echo '<p>Loading commit: none</p>' >> ${SPOOL}
+fi
+
 # process_vuxml.sh holds VUXMLMUTEX while it runs; its mtime is when processing started
 if [ -n "${VUXMLMUTEX}" -a -f "${VUXMLMUTEX}" ]
 then
