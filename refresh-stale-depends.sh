@@ -101,16 +101,21 @@ HISTORY="${SPOOLINGDIR}/stale-depends-history.txt"
 # The queue of commits waiting to be loaded, which this gives way to.
 INCOMING="${INGRESS_MSGDIR}/incoming"
 
-# Either list may be missing: a host which has never run one of the scripts
-# which write them.
-lists=''
-for file in $DETAIL $MKUSES $PKGMESSAGE
-do
-	if [ -s $file ]
-	then
-		lists="$lists $file"
-	fi
-done
+# Any list may be missing: a host which has never run one of the scripts
+# which write them.  This is run again after pkg-message-detail.txt is
+# removed, below, so what is logged names only the lists still in use.
+find_lists() {
+	lists=''
+	for file in $DETAIL $MKUSES $PKGMESSAGE
+	do
+		if [ -s $file ]
+		then
+			lists="$lists $file"
+		fi
+	done
+}
+
+find_lists
 
 if [ -z "$lists" ]
 then
@@ -140,11 +145,15 @@ oldest=$(( now - REFRESH_STALE_DEPENDS_RETRY_DAYS * 86400 ))
 # appear: stale dependencies first.  A port in both gets one line, with the
 # reasons from each, so it is refreshed once, and remembered with both.
 #
-awk -F '\t' '
-	!($1 in why) { order[++n] = $1; why[$1] = $2; next }
-	             { why[$1] = why[$1] " " $2 }
-	END          { for (i = 1; i <= n; i++) print order[i] FS why[order[i]] }
-' $lists > $wanted || fatal 'could not read the lists of ports'
+merge_lists() {
+	awk -F '\t' '
+		!($1 in why) { order[++n] = $1; why[$1] = $2; next }
+		             { why[$1] = why[$1] " " $2 }
+		END          { for (i = 1; i <= n; i++) print order[i] FS why[order[i]] }
+	' $lists > $wanted || fatal 'could not read the lists of ports'
+}
+
+merge_lists
 
 #
 # The ports not tried recently, all of them, so the number left after this
@@ -190,6 +199,18 @@ if [ -s $PKGMESSAGE ] && ! awk -F '\t' '
 ' $PKGMESSAGE $eligible
 then
 	rm -f $PKGMESSAGE && say notice "every port in $PKGMESSAGE has been tried; removed it"
+
+	# Merge what is left again, so the total logged below no longer counts
+	# the removed list's ports.  $eligible stays as it is: it has none of
+	# that list's ports, or the list would not have been removed.  With no
+	# list left, awk would read stdin, so empty $wanted instead.
+	find_lists
+	if [ -n "$lists" ]
+	then
+		merge_lists
+	else
+		: > $wanted
+	fi
 fi
 
 # not head -n: it refuses -n 0, and 0 means refresh nothing
