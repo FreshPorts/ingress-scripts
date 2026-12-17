@@ -48,6 +48,10 @@ my $showreasons;
 my $nodeString;
 my $NumUpdates = 0;
 
+# XML::Parser reads into an undefined buffer, which IO::String warns about
+# once per vuln.  It is harmless; let every other warning through.
+$SIG{__WARN__} = sub { warn @_ unless $_[0] =~ m{IO/String\.pm line \d+} };
+
 # From https://perldoc.perl.org/perlunifaq.html#What-is-a-%22wide-character%22%3f
 # to handle: Wide character in print at /usr/local/lib/perl5/site_perl/FreshPorts/vuxml_parsing.pm line 234, <> chunk 1.\n
 
