@@ -247,8 +247,8 @@ fi
 #   - the run failed, or refused a refresh list as too long (RESULT is not 0)
 #   - not-in-index.txt or not-in-freshports.txt has something in it.  Those
 #     two mean the database and the ports tree disagree about which ports
-#     exist, and nothing fixes that automatically.  Except for a port in
-#     not-in-index.txt which is merely new: see added_since_index below.
+#     exist, and nothing fixes that automatically.  Except for a port added
+#     or deleted since the INDEX's commit: see changed_since_index below.
 #
 # Not worth a mail:
 #
@@ -269,26 +269,36 @@ fi
 MAIL=0
 
 #
-# added_since_index origin
+# changed_since_index bucket origin
 #
-# e.g. added_since_index www/wabt1041
+# e.g. changed_since_index not-in-index www/wabt1041
 #
-# Returns 0 if the port was added by a commit newer than $COMMIT, the one the
-# INDEX was built at.
+# Returns 0 if the port is in that list only because of a commit newer than
+# $COMMIT, the one the INDEX was built at.
 #
 # Building the INDEX can take an hour, and commits are still being processed
-# meanwhile.  A port added in that time is in the database by the time of the
-# comparison, but cannot be in the INDEX, so it lands in not-in-index.txt
-# with nothing wrong.  On 2026-12-18 that was www/wabt1041: committed at
-# 03:08, with the INDEX built at a commit from 01:39.  The next INDEX has it.
+# meanwhile.  By the time of the comparison the database has them and the
+# INDEX does not, with nothing wrong:
 #
-# The test: the port is not in the tree at $COMMIT, but is in origin/main.
-# A port FreshPorts should have deleted is in neither, and still gets a mail.
+#   - a port added in that time is in not-in-index.txt.  On 2026-12-18 that
+#     was www/wabt1041: committed at 03:08, with the INDEX built at a commit
+#     from 01:39.
+#   - a port deleted in that time is in not-in-freshports.txt.
+#
+# The next INDEX catches up with both.
+#
+# The test: an added port is not in the tree at $COMMIT, but is in
+# origin/main.  A deleted one is the other way round.  Anything else is worth
+# a mail: a port FreshPorts should have deleted is in neither tree, and one
+# FreshPorts should have is in both.
+#
 # origin/main, not the last commit processed: git-delta.sh fetches before it
-# processes anything, so origin/main has every port the database has.
+# processes anything, so origin/main has every commit the database has.
 #
 # If git cannot answer (no repo, $COMMIT not in it), this returns 1 and the
-# port stays in the mail.
+# port stays in the mail.  Both commits are checked first, because asking
+# about a port in a commit which is not there looks just like the port not
+# being in it.
 #
 # The repo belongs to the ingress user and this runs as freshports.  Git
 # refuses to read another user's repo unless safe.directory names it.
@@ -299,10 +309,19 @@ ports_git() {
 	${GIT} -c safe.directory="$PORTS_REPO" -C "$PORTS_REPO" "$@" 2>/dev/null
 }
 
-added_since_index() {
-	ports_git cat-file -e "${COMMIT}^{commit}"       || return 1
-	ports_git cat-file -e "${COMMIT}:$1/Makefile"    && return 1
-	ports_git cat-file -e "origin/main:$1/Makefile"
+changed_since_index() {
+	local without with
+
+	case $1 in
+	not-in-index)		without=$COMMIT;     with=origin/main ;;
+	not-in-freshports)	without=origin/main; with=$COMMIT     ;;
+	*)			return 1 ;;
+	esac
+
+	ports_git cat-file -e "${without}^{commit}"     || return 1
+	ports_git cat-file -e "${with}^{commit}"        || return 1
+	ports_git cat-file -e "${without}:$2/Makefile"  && return 1
+	ports_git cat-file -e "${with}:$2/Makefile"
 }
 
 if [ $RESULT != 0 ]
@@ -322,15 +341,15 @@ do
 
 	#
 	# The list itself is left as compare-index.sh wrote it.  Only the mail
-	# goes without the new ports.
+	# goes without the ports which changed since the INDEX's commit.
 	#
-	NEW=0
+	CHANGED=0
 	: > $REPORT
 	while read -r origin
 	do
-		if [ $bucket = 'not-in-index' ] && added_since_index "$origin"
+		if changed_since_index $bucket "$origin"
 		then
-			NEW=$((NEW + 1))
+			CHANGED=$((CHANGED + 1))
 		else
 			echo "$origin" >> $REPORT
 		fi
@@ -356,9 +375,9 @@ do
 			echo "... and $((COUNT - 50)) more in $LIST" >> ${SPOOL_FILE}
 		fi
 		# so the count here and the one compare-index.sh printed add up
-		if [ $NEW -gt 0 ]
+		if [ $CHANGED -gt 0 ]
 		then
-			echo "($NEW more in $LIST, added since $COMMIT, so not a problem)" >> ${SPOOL_FILE}
+			echo "($CHANGED more in $LIST, added or deleted since $COMMIT, so not a problem)" >> ${SPOOL_FILE}
 		fi
 	fi
 done
