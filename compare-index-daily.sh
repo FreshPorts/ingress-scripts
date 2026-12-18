@@ -43,7 +43,10 @@ SPOOL_FILE=$(mktemp ${SPOOLINGDIR}/compare-index-daily.XXXXXX) || exit 1
 #
 STARTED=$(mktemp ${SPOOLINGDIR}/compare-index-daily-started.XXXXXX) || exit 1
 
-trap "rm -f $SPOOL_FILE $STARTED" EXIT
+# the ports to name in the mail, from one list at a time: see the end
+REPORT=$(mktemp ${SPOOLINGDIR}/compare-index-daily-report.XXXXXX) || exit 1
+
+trap "rm -f $SPOOL_FILE $STARTED $REPORT" EXIT
 
 # ^C or a kill: leave, and fail.  Removing the files is the EXIT trap's job.
 # A trap which only removed them would let sh carry on to the next command
@@ -244,7 +247,8 @@ fi
 #   - the run failed, or refused a refresh list as too long (RESULT is not 0)
 #   - not-in-index.txt or not-in-freshports.txt has something in it.  Those
 #     two mean the database and the ports tree disagree about which ports
-#     exist, and nothing fixes that automatically.
+#     exist, and nothing fixes that automatically.  Except for a port in
+#     not-in-index.txt which is merely new: see added_since_index below.
 #
 # Not worth a mail:
 #
@@ -264,6 +268,43 @@ fi
 #
 MAIL=0
 
+#
+# added_since_index origin
+#
+# e.g. added_since_index www/wabt1041
+#
+# Returns 0 if the port was added by a commit newer than $COMMIT, the one the
+# INDEX was built at.
+#
+# Building the INDEX can take an hour, and commits are still being processed
+# meanwhile.  A port added in that time is in the database by the time of the
+# comparison, but cannot be in the INDEX, so it lands in not-in-index.txt
+# with nothing wrong.  On 2026-12-18 that was www/wabt1041: committed at
+# 03:08, with the INDEX built at a commit from 01:39.  The next INDEX has it.
+#
+# The test: the port is not in the tree at $COMMIT, but is in origin/main.
+# A port FreshPorts should have deleted is in neither, and still gets a mail.
+# origin/main, not the last commit processed: git-delta.sh fetches before it
+# processes anything, so origin/main has every port the database has.
+#
+# If git cannot answer (no repo, $COMMIT not in it), this returns 1 and the
+# port stays in the mail.
+#
+# The repo belongs to the ingress user and this runs as freshports.  Git
+# refuses to read another user's repo unless safe.directory names it.
+#
+PORTS_REPO="${INGRESS_PORTS_DIR_BASE}/$(convert_repo_label_to_directory ports)"
+
+ports_git() {
+	${GIT} -c safe.directory="$PORTS_REPO" -C "$PORTS_REPO" "$@" 2>/dev/null
+}
+
+added_since_index() {
+	ports_git cat-file -e "${COMMIT}^{commit}"       || return 1
+	ports_git cat-file -e "${COMMIT}:$1/Makefile"    && return 1
+	ports_git cat-file -e "origin/main:$1/Makefile"
+}
+
 if [ $RESULT != 0 ]
 then
 	MAIL=1
@@ -273,10 +314,32 @@ for bucket in not-in-index not-in-freshports
 do
 	LIST="${SPOOLINGDIR}/${bucket}.txt"
 
-	if [ -s $LIST -a $LIST -nt $STARTED ]
+	# nothing in it, or left over from an earlier run
+	if [ ! -s $LIST -o ! $LIST -nt $STARTED ]
+	then
+		continue
+	fi
+
+	#
+	# The list itself is left as compare-index.sh wrote it.  Only the mail
+	# goes without the new ports.
+	#
+	NEW=0
+	: > $REPORT
+	while read -r origin
+	do
+		if [ $bucket = 'not-in-index' ] && added_since_index "$origin"
+		then
+			NEW=$((NEW + 1))
+		else
+			echo "$origin" >> $REPORT
+		fi
+	done < $LIST
+
+	if [ -s $REPORT ]
 	then
 		MAIL=1
-		COUNT=$(wc -l < $LIST | tr -d ' ')
+		COUNT=$(wc -l < $REPORT | tr -d ' ')
 		SUBJECT="$SUBJECT -- $COUNT $bucket"
 
 		#
@@ -287,10 +350,15 @@ do
 		#
 		echo ""                      >> ${SPOOL_FILE}
 		echo "${bucket}.txt:"        >> ${SPOOL_FILE}
-		head -n 50 $LIST             >> ${SPOOL_FILE}
+		head -n 50 $REPORT           >> ${SPOOL_FILE}
 		if [ $COUNT -gt 50 ]
 		then
 			echo "... and $((COUNT - 50)) more in $LIST" >> ${SPOOL_FILE}
+		fi
+		# so the count here and the one compare-index.sh printed add up
+		if [ $NEW -gt 0 ]
+		then
+			echo "($NEW more in $LIST, added since $COMMIT, so not a problem)" >> ${SPOOL_FILE}
 		fi
 	fi
 done
