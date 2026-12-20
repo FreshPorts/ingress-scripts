@@ -216,6 +216,18 @@ then
 		touch ${JOBWAITINGFLAG}
 	fi
 
+	#
+	# Ports committed before a port they depend on, so the dependency was not
+	# saved: see find-missing-depends.sh.  Refreshed along with the others.
+	# This list too comes from the database alone.
+	#
+	if ${SCRIPTDIR}/find-missing-depends.sh && [ -s ${SPOOLINGDIR}/missing-depends-detail.txt ]
+	then
+		logger -p local3.notice -t FreshPorts $0 scheduling a refresh of ports missing a dependency
+		touch ${REFRESHSTALEDEPENDSFLAG}
+		touch ${JOBWAITINGFLAG}
+	fi
+
 	if [ $RESULT = 0 ]
 	then
 		#

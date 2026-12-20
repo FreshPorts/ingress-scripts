@@ -247,11 +247,13 @@ pending_flags ingress    "${CHECKGITFILE%/*}"   >> ${SPOOL}
 #
 # The reasons are not always just the stale dependencies.  A port which is
 # also in mk-uses-detail.txt (find-mk-uses-ports.sh: its USES were changed
-# by a recent commit to Mk/Uses/) is refreshed once, and remembered with the
-# reasons from both lists, joined.  stale_wanted, below, joins them the same
-# way, so such a port is counted as refreshed or skipped, and not shown as
-# waiting forever.  It counts only the ports in the stale-dependencies list:
-# the Mk/Uses ports are not stale dependencies, and are not counted here.
+# by a recent commit to Mk/Uses/) or in missing-depends-detail.txt
+# (find-missing-depends.sh: a dependency was not saved) is refreshed once, and
+# remembered with the reasons from all the lists, joined.  stale_wanted,
+# below, joins them the same way, so such a port is counted as refreshed or
+# skipped, and not shown as waiting forever.  It counts only the ports in the stale-dependencies list:
+# the ports in the other lists are not stale dependencies, and are not counted
+# here.
 #
 # The list is written once a night, so it still names ports refreshed since.
 # Say when it was written, and how many of its ports the history shows were
@@ -266,6 +268,7 @@ pending_flags ingress    "${CHECKGITFILE%/*}"   >> ${SPOOL}
 #
 DETAIL="${SPOOLINGDIR}/stale-depends-detail.txt"
 MKUSES="${SPOOLINGDIR}/mk-uses-detail.txt"
+MISSING="${SPOOLINGDIR}/missing-depends-detail.txt"
 HISTORY="${SPOOLINGDIR}/stale-depends-history.txt"
 
 # Missing or empty on a host which has never run find-mk-uses-ports.sh: then
@@ -277,10 +280,19 @@ else
 	MKUSESLIST=
 fi
 
+# The same for find-missing-depends.sh.
+if [ -s "${MISSING}" ]
+then
+	MISSINGLIST=${MISSING}
+else
+	MISSINGLIST=
+fi
+
 #
 # The ports in the stale-dependencies list, one line each: the port, a tab,
 # and its reasons, joined as refresh-stale-depends.sh joins them (its awk
-# which writes $wanted): stale dependencies first, then the Mk/Uses reasons.
+# which writes $wanted): stale dependencies first, then the Mk/Uses reasons,
+# then the missing dependencies.
 #
 stale_wanted() {
 	/usr/bin/awk -F '\t' '
@@ -289,7 +301,7 @@ stale_wanted() {
 		             { why[$1] = why[$1] " " $2 }
 		END          { for (i = 1; i <= n; i++)
 		                   if (order[i] in indetail) print order[i] FS why[order[i]] }
-	' detail=${DETAIL} ${DETAIL} ${MKUSESLIST}
+	' detail=${DETAIL} ${DETAIL} ${MKUSESLIST} ${MISSINGLIST}
 }
 
 #

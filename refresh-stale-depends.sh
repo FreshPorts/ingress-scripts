@@ -27,7 +27,12 @@
 # stale-depends-detail.txt, so the two are read as one, and everything below
 # applies to both.  Where a port is in both, its reasons are joined.
 #
-# A third list, pkg-message-detail.txt, is written only when asked for:
+# find-missing-depends.sh writes another such list each night,
+# missing-depends-detail.txt: the ports which were committed before a port
+# they depend on, so that dependency was not saved.  It is read in the same
+# way.
+#
+# One more list, pkg-message-detail.txt, is written only when asked for:
 # refresh-generated-pkg-messages.sh lists there every port whose pkg-message
 # is generated, so the refresh stores it (ingress-scripts#6).  It too is read
 # with the others.  Unlike them it is not written again each night, so once
@@ -39,7 +44,8 @@
 # and make index disagree about them.  Without a memory of what has been tried
 # those would fill the batch every night.  So REFRESH_STALE_DEPENDS_HISTORY
 # holds a line for each port tried: when, the port, and its reasons (the
-# dependencies which were stale, and the Mk/Uses commits), tab separated.
+# dependencies which were stale or missing, and the Mk/Uses commits), tab
+# separated.
 # A port is tried again when it has a reason the history does not have for
 # it, or after REFRESH_STALE_DEPENDS_RETRY_DAYS, which also gives another
 # chance to a port whose refresh failed.
@@ -95,6 +101,7 @@ done
 
 DETAIL="${SPOOLINGDIR}/stale-depends-detail.txt"
 MKUSES="${SPOOLINGDIR}/mk-uses-detail.txt"
+MISSING="${SPOOLINGDIR}/missing-depends-detail.txt"
 PKGMESSAGE="${SPOOLINGDIR}/pkg-message-detail.txt"
 HISTORY="${SPOOLINGDIR}/stale-depends-history.txt"
 
@@ -106,7 +113,7 @@ INCOMING="${INGRESS_MSGDIR}/incoming"
 # removed, below, so what is logged names only the lists still in use.
 find_lists() {
 	lists=''
-	for file in $DETAIL $MKUSES $PKGMESSAGE
+	for file in $DETAIL $MKUSES $MISSING $PKGMESSAGE
 	do
 		if [ -s $file ]
 		then
@@ -119,7 +126,7 @@ find_lists
 
 if [ -z "$lists" ]
 then
-	say notice "found nothing to do in $DETAIL, $MKUSES or $PKGMESSAGE"
+	say notice "found nothing to do in $DETAIL, $MKUSES, $MISSING or $PKGMESSAGE"
 	exit 0
 fi
 
@@ -141,9 +148,9 @@ now=$(/bin/date +%s)
 oldest=$(( now - REFRESH_STALE_DEPENDS_RETRY_DAYS * 86400 ))
 
 #
-# The two lists as one, a line per port, in the order the ports first
-# appear: stale dependencies first.  A port in both gets one line, with the
-# reasons from each, so it is refreshed once, and remembered with both.
+# The lists as one, a line per port, in the order the ports first
+# appear: stale dependencies first.  A port in several gets one line, with the
+# reasons from each, so it is refreshed once, and remembered with them all.
 #
 merge_lists() {
 	awk -F '\t' '
@@ -162,7 +169,7 @@ merge_lists
 #
 # A port has been tried when the history, within the retry window, has
 # every one of its reasons for it (see the top of this script).  A port with
-# no reasons, which neither list should produce, counts as tried when the
+# no reasons, which no list should produce, counts as tried when the
 # history has the port at all.  system_status.sh counts the same way, and
 # its awk must stay the same as this one.
 #

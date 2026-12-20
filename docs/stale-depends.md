@@ -16,6 +16,7 @@ The scripts involved, all in this repository:
 | `compare-index-daily.sh` | cron, nightly: runs `compare-index.sh`, raises the flag |
 | `compare-index.sh` | builds the INDEX in the index jail and compares it with the database |
 | `job-waiting.pl` | runs the job for each flag it finds; `refresh-stale-depends.sh` is an *idle job* |
+| `find-missing-depends.sh` | lists ports committed before a port they depend on |
 | `refresh-stale-depends.sh` | picks a batch, runs it, records what was tried, raises its flag again if ports are left |
 | `refresh-listed-ports.pl` | refreshes the listed ports one at a time; `--yield-to` stops it between ports |
 
@@ -87,6 +88,18 @@ database differ from the INDEX go to `stale-depends-detail.txt` in
 not empty, `compare-index-daily.sh` raises `REFRESHSTALEDEPENDSFLAG` and
 `JOBWAITINGFLAG`.
 
+### Finding missing dependencies
+
+The opposite case: a dependency which FreshPorts should have and does not.
+When a new port is committed before a port it depends on, the dependency is
+not in the database yet. FreshPorts records a sanity test failure and does not
+save the dependency, and `compare-index.sh` does not notice.
+
+`find-missing-depends.sh`, also run by `compare-index-daily.sh`, reads those
+failures. It lists a port in `missing-depends-detail.txt` when the failure is
+from the port's latest commit, the dependency exists now, and it is still not
+saved. `refresh-stale-depends.sh` reads that list along with the others.
+
 ### Running between commits
 
 `freshports.sh` loads the files in `incoming` one at a time, oldest first.
@@ -111,10 +124,10 @@ then runs `job-waiting.pl`. The order matters: a flag raised while
 `refresh-stale-depends.sh`:
 
 1. Removes its own flag first, so a flag raised while it runs is kept.
-2. Picks the ports from the detail file that were not tried within
+2. Picks the ports from the detail files that were not tried within
    `REFRESH_STALE_DEPENDS_RETRY_DAYS`. A port counts as tried when the history
-   has each of its reasons (stale dependencies, Mk/Uses commits) for it,
-   looked up one at a time, so a list of reasons which only got shorter does
+   has each of its reasons (stale or missing dependencies, Mk/Uses commits)
+   for it, looked up one at a time, so a list of reasons which only got shorter does
    not make the port new again. The first `REFRESH_STALE_DEPENDS_MAX` of them
    form the batch.
 3. Checks the freshports jail's ports tree out at `origin/main`, with
