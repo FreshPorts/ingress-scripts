@@ -2,13 +2,14 @@
 
 # Ideally, we'd use a symlink, but once we chroot, the symlink target is outside the chroot
 
-# this line should match what you find in the port: dvl/p5-freshports-scripts-git/Makefile
-SCRIPTS="cat-descr.sh make-apply-slist.sh make-category-comment.sh make-flavors-package-names.sh make-generate-plist.sh make-master-port-test.sh make-master-sites-all.sh make-option-depends.sh make-port.sh make-showconfig.sh realpath.sh"
+# this line should match what you find in the port: JAIL_SCRIPTS in freshports/p5-freshports-ingress-scripts/Makefile
+SCRIPTS="cat-descr.sh make-category-comment.sh make-flavors-package-names.sh make-generate-plist.sh make-master-port-test.sh make-master-sites-all.sh make-option-depends.sh make-pkg-message-in.sh make-port.sh make-showconfig.sh realpath.sh vars.sh.sample"
 
 SCRIPT_DIR="/usr/local/libexec/freshports/Jail/scripts"
-PORTS_JAIL="/var/db/freshports/ports-jail"
+PORTS_JAIL="/jails/freshports"
 
-cd ${PORTS_JAIL}
+# without this, a wrong path would copy everything into whatever directory this was run from
+cd ${PORTS_JAIL} || exit 1
 for script in ${SCRIPTS}
 do
   /bin/cp ${SCRIPT_DIR}/${script} .

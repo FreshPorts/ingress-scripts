@@ -113,6 +113,11 @@ trap 'say err "stopped by a signal before writing $OUTPUT"; exit 1' HUP INT TERM
 # only names made of the characters Mk/Uses file names are made of get
 # through.  Any other would be a file nobody can put in USES anyway.
 #
+# A port is listed when its own last commit is not later than the commit to
+# Mk/Uses/.  Commits pushed together can carry the same second, so the same
+# time counts too: refreshing a port once too often does no harm.  A port which
+# is part of that very commit is left out: it was loaded with the new file.
+#
 # A port can be listed by more than one commit, to the same file or to
 # others; it gets one line, with every reason.
 #
@@ -122,7 +127,8 @@ WITH mk AS (
     SELECT DISTINCT
            regexp_replace(EP.pathname, '^/ports/head/Mk/Uses/(.*)\.mk\$', '\1') AS uses_name,
            CL.commit_hash_short AS hash,
-           CL.commit_date
+           CL.commit_date,
+           CL.id AS commit_log_id
       FROM commit_log_elements CLE
       JOIN commit_log          CL ON CL.id         = CLE.commit_log_id
       JOIN element_pathname    EP ON EP.element_id = CLE.element_id
@@ -140,7 +146,7 @@ hits AS (
      WHERE mk.uses_name ~ '^[a-z0-9_-]+\$'
        AND E.status = 'A'
        AND EP.pathname LIKE '/ports/head/%'
-       AND (LC.commit_date IS NULL OR LC.commit_date < mk.commit_date)
+       AND (LC.id IS NULL OR (LC.commit_date <= mk.commit_date AND LC.id <> mk.commit_log_id))
 )
 SELECT origin,
        string_agg(DISTINCT reason, ' ' ORDER BY reason) AS reasons

@@ -141,8 +141,9 @@ list=$(mktemp   ${SPOOLINGDIR}/refresh-stale-depends-list.XXXXXX)   || exit 1
 output=$(mktemp ${SPOOLINGDIR}/refresh-stale-depends-output.XXXXXX) || exit 1
 new=$(mktemp    ${SPOOLINGDIR}/refresh-stale-depends-new.XXXXXX)    || exit 1
 probe=$(mktemp  ${SPOOLINGDIR}/refresh-stale-depends-probe.XXXXXX)  || exit 1
+commits=$(mktemp ${SPOOLINGDIR}/refresh-stale-depends-commits.XXXXXX) || exit 1
 
-trap "rm -f $wanted $eligible $batch $list $output $new $probe" EXIT
+trap "rm -f $wanted $eligible $batch $list $output $new $probe $commits" EXIT
 
 # ^C or a kill: leave, and fail.  Removing the files is the EXIT trap's job.
 trap 'exit 1' HUP INT TERM
@@ -251,14 +252,67 @@ cut -f 1 $batch > $list || fatal 'could not write the list of ports'
 # from the same freshports.sh loop which loads them.  The next commit loaded
 # checks out its own hash, so leaving the tree on head does no harm.
 #
+# "Head" is not origin/main itself, but the newest commit there which is
+# already in the database.  The fetch can bring in commits which are still to be
+# loaded, and one of those may add a port.  A port in this batch which has just
+# come to depend on it, through Mk/Uses say, would lose that dependency: the new
+# port is not in the database yet.  Nothing would record that, and the port
+# would count as tried.
+#
+# It is not simply the last commit loaded, either: that can be on a quarterly
+# branch.  And no port in the database is newer than the commit chosen here,
+# because this runs between commits, so none is taken back to an older version.
+#
 # git-checkout.sh sources config.sh from its working directory, hence the cd.
 # Its output goes to job-waiting.pl's log, with the rest of this script's.
 #
 JAILPORTS="${FRESHPORTS_JAIL_BASE_DIR}${PORTSDIR}"
-say notice "checking $JAILPORTS out at origin/main"
-if ! (cd ${SCRIPTDIR} && $SUDO ${SCRIPTDIR}/git-checkout.sh $JAILPORTS origin/main)
+
+checkout() {
+	say notice "checking $JAILPORTS out at $1"
+	if ! (cd ${SCRIPTDIR} && $SUDO ${SCRIPTDIR}/git-checkout.sh $JAILPORTS $1)
+	then
+		fatal "could not check $JAILPORTS out at $1"
+	fi
+}
+
+checkout origin/main
+
+#
+# The last 1000 commits on main, newest first, with their place in that order.
+# message_id is the full hash of a git commit.  1000 is several days of
+# commits: with none of them loaded, something is wrong with commit processing.
+#
+# The tree belongs to root; without safe.directory git refuses to read it.
+# The connection settings are given to psql alone, not exported, so they do
+# not reach refresh-listed-ports.pl, which has its own.
+#
+${GIT} -c safe.directory=${JAILPORTS} -C ${JAILPORTS} rev-list --first-parent -n 1000 HEAD > $commits || fatal "could not list the commits in $JAILPORTS"
+
+values=$(awk '/^[0-9a-f]+$/ { printf "%s(%d, \047%s\047)", sep, NR, $1; sep = ", " }' $commits)
+if [ -z "$values" ]
 then
-	fatal "could not check $JAILPORTS out at origin/main"
+	fatal "found no commits in $JAILPORTS"
+fi
+
+loaded=$(PGDATABASE=$DB PGHOST=$HOST PGUSER=$DBUSER $PSQL --quiet --no-psqlrc --tuples-only --no-align -v ON_ERROR_STOP=1 "sslcertmode=disable" <<EOF
+SELECT H.hash
+  FROM (VALUES $values) AS H(place, hash)
+  JOIN commit_log CL ON CL.message_id = H.hash
+ ORDER BY H.place
+ LIMIT 1;
+EOF
+) || fatal 'could not ask the database which commits are loaded'
+
+if [ -z "$loaded" ]
+then
+	fatal "none of the last 1000 commits on origin/main is in the database"
+fi
+
+# the usual case: everything fetched is loaded, and the tree is already there
+if [ "$loaded" != "$(head -n 1 $commits)" ]
+then
+	checkout $loaded
 fi
 
 total=$(wc -l     < $wanted   | tr -d ' ')

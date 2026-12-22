@@ -53,7 +53,7 @@ flowchart TD
         Q -- "yes: leave flag, raise job_waiting" --> B
         Q -- no --> E["refresh-stale-depends.sh<br/>removes its own flag first"]
         E --> F["Choose batch<br/>not tried recently, up to MAX (200)"]
-        F --> K["sudo git-checkout.sh<br/>jail ports tree to origin/main<br/>fails: stop, nightly run tries again"]
+        F --> K["sudo git-checkout.sh<br/>jail ports tree to the newest<br/>loaded commit on origin/main<br/>fails: stop, nightly run tries again"]
         K --> G["refresh-listed-ports.pl --yield-to incoming<br/>before each port: commit or OFFLINE? stop, exit 0"]
         G --> P{"Any port failed?<br/>dry-run ports-mgmt/pkg"}
         P -- "it fails too: record only<br/>the ports refreshed" --> S
@@ -72,7 +72,7 @@ flowchart TD
         X1[("ports tree /usr/ports<br/>own copy, kept in step")]
     end
     R3 -. "git checkout per commit" .-> J1
-    K -- "fetch, checkout origin/main" --> J1
+    K -- "fetch, checkout newest loaded commit" --> J1
     R3 -. "checkout at last processed commit" .-> X1
 
     A -- "sudo jexec index make index" --> X1
@@ -141,6 +141,13 @@ then runs `job-waiting.pl`. The order matters: a flag raised while
    stops and does not raise its flag again; the nightly run tries again.
    Leaving the tree on head is harmless: the next commit loaded checks out
    its own hash.
+
+   The fetch can bring in commits which are not in the database yet. The
+   script then goes back to the newest commit on `origin/main` which is,
+   and logs a second `checking … out at <hash>`. Otherwise a port could come
+   to depend on a port only those commits add, and lose that dependency with
+   nothing recording it. If the database cannot be asked, or has none of the
+   last 1000 commits, the run stops, as when the checkout fails.
 4. Runs `refresh-listed-ports.pl --depends --yield-to incoming` on the batch.
 5. If any port failed, tries `ports-mgmt/pkg` in the same way, with
    `--dryrun`, to find out whether any port can be refreshed at all.
@@ -223,11 +230,11 @@ The routine messages are ignored by the logcheck rules in the Ansible
 are the messages that come from running between commits:
 
 - `job-waiting.pl`: `… exists, but commits are waiting in …: refresh-stale-depends.sh runs once they are loaded`
-- `refresh-stale-depends.sh`: `checking /jails/freshports/usr/ports out at origin/main`
+- `refresh-stale-depends.sh`: `checking /jails/freshports/usr/ports out at origin/main`, and the same with a commit's hash
 - `refresh-stale-depends.sh`: `N ports done; M left, for the next batch`
 - `refresh-stale-depends.sh`: `gave way to commits after N ports; M left, to do once the commits are loaded`
 
-The `could not raise …`, `FATAL: could not check … out at origin/main` and
+The `could not raise …`, `FATAL: could not check … out at …` and
 `FATAL: N ports failed, and so did ports-mgmt/pkg …` messages are errors and
 are not ignored. Nor is `N ports failed; trying ports-mgmt/pkg …`, which
 comes with any failed port.
