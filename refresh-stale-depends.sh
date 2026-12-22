@@ -50,6 +50,10 @@
 # it, or after REFRESH_STALE_DEPENDS_RETRY_DAYS, which also gives another
 # chance to a port whose refresh failed.
 #
+# Unless every refresh is failing, because the freshports jail is stopped,
+# say: then the failures say nothing about the ports, and the ones which
+# failed are not recorded.  See known_good below.
+#
 # Each reason is looked up on its own, not the reasons as one string.  A
 # port's reasons can shrink without anything new happening: a Mk/Uses
 # commit drops out of find-mk-uses-ports.sh's REFRESH_MK_USES_DAYS, or one
@@ -136,8 +140,9 @@ batch=$(mktemp  ${SPOOLINGDIR}/refresh-stale-depends-batch.XXXXXX)  || exit 1
 list=$(mktemp   ${SPOOLINGDIR}/refresh-stale-depends-list.XXXXXX)   || exit 1
 output=$(mktemp ${SPOOLINGDIR}/refresh-stale-depends-output.XXXXXX) || exit 1
 new=$(mktemp    ${SPOOLINGDIR}/refresh-stale-depends-new.XXXXXX)    || exit 1
+probe=$(mktemp  ${SPOOLINGDIR}/refresh-stale-depends-probe.XXXXXX)  || exit 1
 
-trap "rm -f $wanted $eligible $batch $list $output $new" EXIT
+trap "rm -f $wanted $eligible $batch $list $output $new $probe" EXIT
 
 # ^C or a kill: leave, and fail.  Removing the files is the EXIT trap's job.
 trap 'exit 1' HUP INT TERM
@@ -268,12 +273,58 @@ RESULT=$?
 cat $output
 
 #
+# Did ports fail because of the ports, or because nothing can be refreshed
+# at the moment?
+#
+# refresh-listed-ports.pl exits 0 however many ports fail.  With the
+# freshports jail stopped, or one of its scripts missing, every port fails.
+# Recording those as tried, and raising the flag again for the next batch,
+# would go through the whole backlog in minutes, refresh nothing, and leave
+# every port alone for REFRESH_STALE_DEPENDS_RETRY_DAYS.
+#
+# So when any port failed, try one which should always work, the same way,
+# with --dryrun so nothing is written.  If that works, the failures belong to
+# the ports, and they are recorded as tried: otherwise a port whose Makefile
+# is broken would take a place in every batch.  If it does not, fault=1, and
+# below only the ports which were refreshed are recorded.
+#
+known_good='ports-mgmt/pkg'
+fault=0
+
+failed=$(sed -n 's/^refresh-listed-ports\.pl ends: .* \([0-9][0-9]*\) failed, .*/\1/p' $output)
+
+if [ ${failed:-0} -gt 0 ]
+then
+	say notice "$failed ports failed; trying $known_good to see if any port can be refreshed"
+
+	echo $known_good | ${SCRIPTDIR}/refresh-listed-ports.pl --depends --dryrun - > $probe 2>&1
+	cat $probe
+
+	# the exit status is 0 even when the port fails, so read the tally
+	if ! grep -q '^refresh-listed-ports\.pl ends: 1 would be refreshed, ' $probe
+	then
+		fault=1
+	fi
+fi
+
+#
 # Record the ports refresh-listed-ports.pl got as far as starting on, rather
 # than the whole batch: if it stopped early, the rest get their turn tomorrow,
 # and the one it stopped on does not stop tomorrow's run too.  Old entries are
 # dropped here as well, so the history does not grow without limit.
 #
-awk -F '\t' -v now=$now -v oldest=$oldest -v marker="${SCRIPTDIR}/refresh-listed-ports.pl working on '" '
+# With fault=1, only those it refreshed.  It prints a line for each, e.g.
+#
+#   refresh-listed-ports.pl devel/geany-plugin-vc: 2.0 -> 2.1
+#
+awk -F '\t' -v now=$now -v oldest=$oldest -v fault=$fault -v marker="${SCRIPTDIR}/refresh-listed-ports.pl working on '" '
+	file == 1 && fault { if ($0 ~ /^refresh-listed-ports\.pl [^ :]+\/[^ :]+: .* -> /) {
+	                rest = $0
+	                sub(/^refresh-listed-ports\.pl /, "", rest)
+	                sub(/:.*/, "", rest)
+	                started[rest] = 1
+	            }
+	            next }
 	file == 1 { if (index($0, marker) == 1) {
 	                rest = substr($0, length(marker) + 1)
 	                sub(/\047.*/, "", rest)
@@ -286,6 +337,13 @@ awk -F '\t' -v now=$now -v oldest=$oldest -v marker="${SCRIPTDIR}/refresh-listed
 
 # cat, not mv: mv would give the history the 0600 of mktemp
 cat $new > $HISTORY || fatal "could not write $HISTORY"
+
+# Stop here, before the flag is raised again: the next batch would fail too.
+# The nightly run tries again.
+if [ $fault = 1 ]
+then
+	fatal "$failed ports failed, and so did $known_good, which should not: is the $FRESHPORTS_JAIL_NAME jail running?  The ports which failed are not recorded as tried; the nightly run tries them again"
+fi
 
 #
 # Ports refresh-listed-ports.pl started on, and whether it stopped to let
@@ -309,7 +367,8 @@ fi
 #
 # Not after a failure: refresh-listed-ports.pl exits non-zero when it cannot
 # run at all -- the database is down, say -- and raising the flag again would
-# try that every few seconds.  The nightly run tries again.
+# try that every few seconds.  The nightly run tries again.  When it runs but
+# no port can be refreshed, this script has already stopped, above.
 #
 # Not when no port was started and nothing asked it to stop: then nothing
 # was done, and nothing would be done next time either, every few seconds.

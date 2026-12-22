@@ -55,7 +55,9 @@ flowchart TD
         E --> F["Choose batch<br/>not tried recently, up to MAX (200)"]
         F --> K["sudo git-checkout.sh<br/>jail ports tree to origin/main<br/>fails: stop, nightly run tries again"]
         K --> G["refresh-listed-ports.pl --yield-to incoming<br/>before each port: commit or OFFLINE? stop, exit 0"]
-        G --> H["Update history<br/>ports started"]
+        G --> P{"Any port failed?<br/>dry-run ports-mgmt/pkg"}
+        P -- "it fails too: record only<br/>the ports refreshed" --> S
+        P -- "none failed, or it works" --> H["Update history<br/>ports started"]
         H --> R{"UNTIL_DONE=1, exit 0, ports left,<br/>and started > 0 or yielded?"}
         R -- "yes: raise own flag + job_waiting" --> B
         R -- no --> S["Stop; nightly run tries again"]
@@ -140,10 +142,17 @@ then runs `job-waiting.pl`. The order matters: a flag raised while
    Leaving the tree on head is harmless: the next commit loaded checks out
    its own hash.
 4. Runs `refresh-listed-ports.pl --depends --yield-to incoming` on the batch.
-5. Records in `stale-depends-history.txt` every port that
+5. If any port failed, tries `ports-mgmt/pkg` in the same way, with
+   `--dryrun`, to find out whether any port can be refreshed at all.
+   `refresh-listed-ports.pl` exits 0 however many ports fail, so with the
+   freshports jail stopped, or one of its scripts missing, a whole batch
+   fails and looks like a normal run. If `ports-mgmt/pkg` fails too, only the
+   ports which were refreshed are recorded as tried, an error is logged, and
+   the run stops without raising its flag again. The nightly run tries again.
+6. Records in `stale-depends-history.txt` every port that
    `refresh-listed-ports.pl` started on, and drops entries older than the
    retry period.
-6. Raises its own flag and `JOBWAITINGFLAG` again only when all of these hold:
+7. Raises its own flag and `JOBWAITINGFLAG` again only when all of these hold:
    - `REFRESH_STALE_DEPENDS_UNTIL_DONE` is 1
    - `refresh-listed-ports.pl` exited 0
    - untried ports are left
@@ -173,7 +182,8 @@ done are kept, and the exit status is 0. A commit waits at most for the port
 in hand, about a second.
 
 The `working on` line comes before any check on the port, so ports that are
-malformed, not found, or fail to refresh are recorded as tried like the rest.
+malformed, not found, or fail to refresh are recorded as tried like the rest
+(unless `ports-mgmt/pkg` fails too: see step 5 above).
 They wait `REFRESH_STALE_DEPENDS_RETRY_DAYS` instead of filling every batch.
 
 ## Settings
@@ -217,5 +227,7 @@ are the messages that come from running between commits:
 - `refresh-stale-depends.sh`: `N ports done; M left, for the next batch`
 - `refresh-stale-depends.sh`: `gave way to commits after N ports; M left, to do once the commits are loaded`
 
-The `could not raise …` and `FATAL: could not check … out at origin/main`
-messages are errors and are not ignored.
+The `could not raise …`, `FATAL: could not check … out at origin/main` and
+`FATAL: N ports failed, and so did ports-mgmt/pkg …` messages are errors and
+are not ignored. Nor is `N ports failed; trying ports-mgmt/pkg …`, which
+comes with any failed port.
