@@ -241,7 +241,24 @@ then
 		#
 		if [ "${WATCHGOOSE_COMPARE_INDEX}x" != 'x' ]
 		then
-			$FETCH --output /dev/null -q --retry --retry-delay=10 "$WATCHGOOSE_COMPARE_INDEX"
+			#
+			# At most 3 tries, 30 seconds each, 10 seconds apart.  fetch --retry
+			# has no limit, so with watchgoose unreachable it would retry forever,
+			# and the mail below would never be sent.  A failed ping is logged
+			# but does not fail the run.
+			#
+			ping_ok=no
+			for attempt in 1 2 3
+			do
+				if $FETCH -T 30 -o /dev/null -q "$WATCHGOOSE_COMPARE_INDEX"
+				then
+					ping_ok=yes
+					break
+				fi
+				[ $attempt -lt 3 ] && sleep 10
+			done
+			[ $ping_ok = yes ] || \
+				logger -p local3.warning -t FreshPorts $0 watchgoose ping failed
 		fi
 	fi
 else
