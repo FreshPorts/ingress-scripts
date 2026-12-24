@@ -134,6 +134,8 @@ then runs `job-waiting.pl`. The order matters: a flag raised while
    form the batch.
 3. Checks the freshports jail's ports tree out at `origin/main`, with
    `sudo git-checkout.sh`, the script and sudo entry commit processing uses.
+   This step is in `checkout-loaded-head.sh`, which `refresh-from-index.sh`
+   uses too.
    Without this the refresh reads the tree as the last commit loaded left
    it. If that commit was on a quarterly branch, the batch would be given
    the quarterly branch's dependencies on head, and then not be tried again

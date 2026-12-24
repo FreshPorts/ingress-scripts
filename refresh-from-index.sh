@@ -42,31 +42,15 @@ then
 fi
 
 #
-# Put the ports tree on head first.  The refresh reads the Makefiles in the
-# freshports jail's tree, and that tree is wherever commit processing left
-# it: checked out at the last commit loaded.  If that commit was on a
-# quarterly branch, these ports would be given the quarterly branch's
-# versions and dependencies, on head.  refresh-stale-depends.sh does the
-# same, for the same reason.
+# Put the ports tree on head first: at the newest commit on origin/main which
+# is in the database.  checkout-loaded-head.sh says why.
 #
-# origin/main, not the commit the INDEX was built at: that one can be older
-# than commits already loaded, and the refresh would put a port back to what
-# it was before them.  origin/main is never behind the database, because
-# git-delta.sh fetches before it processes anything.
+# Not the commit the INDEX was built at: that one can be older than commits
+# already loaded, and the refresh would put a port back to what it was before
+# them.
 #
-# job-waiting.pl runs this between commits, never during one, and the next
-# commit loaded checks out its own hash, so leaving the tree on head does no
-# harm.
-#
-# git-checkout.sh sources config.sh from its working directory, hence the cd.
-#
-JAILPORTS="${FRESHPORTS_JAIL_BASE_DIR}${PORTSDIR}"
-logger -p local3.notice -t FreshPorts $0 checking $JAILPORTS out at origin/main
-if ! (cd ${SCRIPTDIR} && $SUDO ${SCRIPTDIR}/git-checkout.sh $JAILPORTS origin/main)
-then
-	logger -p local3.err -t FreshPorts $0 FATAL: could not check $JAILPORTS out at origin/main
-	exit 1
-fi
+. ${SCRIPTDIR}/checkout-loaded-head.sh || exit 1
+checkout_loaded_head || exit 1
 
 logger -p local3.notice -t FreshPorts $0 refreshing $(wc -l < $LIST | tr -d ' ') ports from $LIST
 
