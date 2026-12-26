@@ -64,6 +64,23 @@ my $cookies = $row->{rowcount};
 
 $sth->finish();
 
+#
+# Accounts more than 90 days old which were never confirmed, and so could
+# never be used: user_unconfirmed_purge().
+# See https://github.com/FreshPorts/freshports/issues/380
+#
+
+$sql = "SELECT user_unconfirmed_purge() as rowcount";
+$sth = $dbh->prepare($sql);
+$sth->execute ||
+        die "Could not execute SQL $sql ... maybe invalid?";
+
+$row=$sth->fetchrow_hashref();
+
+my $accounts = $row->{rowcount};
+
+$sth->finish();
+
 $dbh->commit();
 
 $dbh->disconnect();
@@ -71,3 +88,4 @@ $dbh->disconnect();
 FreshPorts::Utilities::InitSyslog();
 Sys::Syslog::syslog('notice', "number of expired password tokens purged: " . $rowcount);
 Sys::Syslog::syslog('notice', "number of login cookies unused for 120 days purged: " . $cookies);
+Sys::Syslog::syslog('notice', "number of accounts unconfirmed for 90 days purged: " . $accounts);
