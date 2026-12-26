@@ -34,6 +34,11 @@ then
     ${MAKE} ${target} PORTSDIR=${REPO_PATH} OPTIONSFILE=${LOCALBASE} -f ${REPO_PATH}/${PORT}/Makefile > /dev/null
   done
 
-  cat work/.PLIST.mktmp
+  # Ask make where the list is.  It is in work/ only when a port has no flavors.
+  # Otherwise it is in a directory named after the flavor, such as work-py312.
+  # No flavor is specified here, so this is the list for the default flavor.
+  PLIST=`${MAKE} -V TMPPLIST PORTSDIR=${REPO_PATH} OPTIONSFILE=${LOCALBASE} -f ${REPO_PATH}/${PORT}/Makefile`
+
+  cat ${PLIST}
   ${MAKE} clean > /dev/null
 fi
