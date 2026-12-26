@@ -52,6 +52,7 @@
 use strict;
 use FreshPorts::branches;
 use FreshPorts::port;
+use FreshPorts::ports_vulnerable;
 use DBI;
 use FreshPorts::config;
 use FreshPorts::constants;
@@ -510,6 +511,15 @@ while (my $category_port = <$LIST>) {
 				$dryrunned++ if ($depends || $was ne $now);
 			} else {
 				$port->save($currentBranch);
+
+				#
+				# The version or the package name may have changed, and with
+				# them the vulns which affect the port.  Commit processing
+				# recounts the ports it saves; no commit is involved here.
+				# See https://github.com/dlangille/freshports/issues/14
+				#
+				FreshPorts::PortsVulnerable->new($dbh)->AdjustVulnerabilityCountForPort($port_id);
+
 				# commit each port on its own, so a failure part way through
 				# does not throw away the ports already done
 				$dbh->commit();

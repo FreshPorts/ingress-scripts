@@ -31,6 +31,7 @@ use FreshPorts::database;
 use FreshPorts::vuxml;
 use FreshPorts::vuxml_parsing;
 use FreshPorts::vuxml_mark_commits;
+use FreshPorts::ports_vulnerable;
 
 # minimum number of imports we should expect. This attempts to catch
 # a failed import of the vuxml_import table.
@@ -171,6 +172,22 @@ sub remove_deleted_vids($)
     my $DeleteMissingVuxml = "select DeleteMissingVuxml()";
     # invoke the stored procedure: DeleteMissingVuxml()
     eval {
+        # A vuln which was cancelled, or removed, upstream is about to go, and
+        # its marks go with it.  Note the ports it counted against first: once
+        # it has gone, nothing says which they were.  Without the recount
+        # below, they keep the count, and the skull, of a vuln which no longer
+        # exists.  See https://github.com/dlangille/freshports/issues/14
+        my $PV = FreshPorts::PortsVulnerable->new($dbh);
+        my %PortsToRecount;
+        my $MissingVIDs = $dbh->selectcol_arrayref('
+SELECT V.vid
+  FROM vuxml V
+ WHERE NOT EXISTS (SELECT 1 FROM vuxml_import VI WHERE VI.vid = V.vid)');
+        foreach my $vid (@{$MissingVIDs}) {
+            print "vuln not in the xml files: $vid\n";
+            $PortsToRecount{$_} = 1 foreach ($PV->PortsForVuln($vid));
+        }
+
         my $sth = $dbh->prepare($DeleteMissingVuxml);
         $sth->execute || FreshPorts::Utilities::ReportError('warning', "Could not execute SQL statement\n--$DeleteMissingVuxml--\n... maybe invalid?", 1);
         print "deleting missing vuxml\n";
@@ -183,6 +200,11 @@ sub remove_deleted_vids($)
             FreshPorts::Utilities::ReportError('err', "FATAL: we were deleting way too many rows from vuxml: $RowsDeleted items, which is more than our expected minimum value of " . ExpectedDelete . "\n", 1);
             # but just in case we do
             die("bad number of vuxml deleted");
+        }
+
+        print 'recounting ' . scalar(keys %PortsToRecount) . " ports of the deleted vulns\n";
+        foreach my $port_id (sort { $a <=> $b } keys %PortsToRecount) {
+            $PV->AdjustVulnerabilityCountForPort($port_id);
         }
 
         # Commit the deletions now. The vuxml_import load done by
