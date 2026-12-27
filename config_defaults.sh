@@ -149,6 +149,19 @@
 # for the same commit; find-mk-uses-ports.sh refuses to run if it is.
 : "${REFRESH_MK_USES_DAYS=7}"
 
+# compare-index-daily.sh raises this each night.  job-waiting.pl notices it
+# and runs recheck-arch-depends.sh, which finds the dependencies which differ
+# from amd64 on another architecture (FreshPorts/freshports#752).  Same path as
+# $FreshPorts::Config::RecheckArchDependsFlag in config_defaults.pm.
+: "${RECHECKARCHDEPENDSFLAG=${BASEDIR}/signals/recheck_arch_depends}"
+
+# How many ports recheck-arch-depends.sh asks about in one run.  It runs again
+# until it has been through every port.  0 turns it off.
+: "${RECHECK_ARCH_DEPENDS_MAX=500}"
+
+# How often it starts again from the first port.
+: "${RECHECK_ARCH_DEPENDS_DAYS=7}"
+
 : "${CHECKPORTSCATEGORIESFILE=${BASEDIR}/signals/check_port_categories}"
 
 # periodic/hourly/120.fp_test_master_port_make raises this so that

@@ -70,7 +70,11 @@ my %Jobs_freshports = (
 # idle job because it checks the jail's ports tree out at head and runs make
 # on it, which must not overlap a commit.
 #
+# recheck-arch-depends.sh is one for the same reason, and because going through
+# every port takes about an hour.
+#
 my %JobsIdle_freshports = (
+	$FreshPorts::Config::RecheckArchDependsFlag          => 'recheck-arch-depends.sh',
 	$FreshPorts::Config::RefreshStaleDependsFlag         => 'refresh-stale-depends.sh',
 	$FreshPorts::Config::RefreshGeneratedPkgMessagesFlag => 'refresh-generated-pkg-messages.sh',
 	);

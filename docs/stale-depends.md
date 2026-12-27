@@ -114,8 +114,9 @@ then runs `job-waiting.pl`. The order matters: a flag raised while
 
 - **Regular jobs** (`%Jobs_freshports`) run in a loop until none of their
   flags is left. After five passes it reports that it "seems to be looping".
-- **Idle jobs** (`%JobsIdle_freshports`, currently only
-  `refresh-stale-depends.sh`) run after that loop, at most once each per run,
+- **Idle jobs** (`%JobsIdle_freshports`: `refresh-stale-depends.sh`,
+  `refresh-generated-pkg-messages.sh` and `recheck-arch-depends.sh`, which has
+  [its own page](arch-depends.md)) run after that loop, at most once each per run,
   and only when `incoming` is empty. If commits are waiting, the flag is left
   up and `job_waiting` is raised again, so the job runs once `freshports.sh`
   has loaded them. Because idle jobs sit outside the loop, a job that raises

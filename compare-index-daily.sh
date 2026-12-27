@@ -228,6 +228,20 @@ then
 		touch ${JOBWAITINGFLAG}
 	fi
 
+	#
+	# Ask for the dependencies which differ from amd64 on another architecture
+	# to be checked, for every port.  Refreshing a port checks that port too, but
+	# the refreshes above are only of some ports: those whose amd64 INDEX entry
+	# is wrong, those using a changed Mk/Uses/ file, and those missing a
+	# dependency.  Another change in Mk/ which affects only aarch64 is not
+	# noticed by any of them.
+	#
+	# This only raises a flag.  It is raised every night because
+	# recheck-arch-depends.sh decides whether a pass is due (every
+	# RECHECK_ARCH_DEPENDS_DAYS), or has ports left from one which stopped.
+	#
+	touch ${RECHECKARCHDEPENDSFLAG} ${JOBWAITINGFLAG}
+
 	if [ $RESULT = 0 ]
 	then
 		#

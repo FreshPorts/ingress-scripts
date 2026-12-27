@@ -7,6 +7,8 @@ The FreshPorts ingress scripts. See `README.txt` for installation notes.
 - [Refreshing ports whose dependencies have gone stale](docs/stale-depends.md):
   `compare-index-daily.sh`, `refresh-stale-depends.sh`, and how they run
   between commits.
+- [Dependencies which differ on another architecture](docs/arch-depends.md):
+  `recheck-arch-depends.sh` and `set-arch-depends.pl`.
 
 ## Conversion from Subversion
 
