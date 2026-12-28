@@ -9,6 +9,8 @@ The FreshPorts ingress scripts. See `README.txt` for installation notes.
   between commits.
 - [Dependencies which differ on another architecture](docs/arch-depends.md):
   `recheck-arch-depends.sh` and `set-arch-depends.pl`.
+- [Dependencies which come with a changed option](docs/option-depends.md):
+  `set-option-depends.pl`, and what to refresh after a default version changes.
 
 ## Conversion from Subversion
 
