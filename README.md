@@ -11,6 +11,8 @@ The FreshPorts ingress scripts. See `README.txt` for installation notes.
   `recheck-arch-depends.sh` and `set-arch-depends.pl`.
 - [Dependencies which come with a changed option](docs/option-depends.md):
   `set-option-depends.pl`, and what to refresh after a default version changes.
+- [Newer upstream versions, from portscout](docs/portscout-upstream.md):
+  `portscout_upstream.sh` and `portscout_upstream_load.sh`.
 
 ## Conversion from Subversion
 

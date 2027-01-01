@@ -162,6 +162,12 @@
 # How often it starts again from the first port.
 : "${RECHECK_ARCH_DEPENDS_DAYS=7}"
 
+# portscout_upstream.sh raises this each day, once it has fetched portscout's
+# results.  job-waiting.pl notices it and runs portscout_upstream_load.sh.
+# Same path as $FreshPorts::Config::PortscoutUpstreamFlag in
+# config_defaults.pm.
+: "${PORTSCOUTUPSTREAMFLAG=${BASEDIR}/signals/portscout_upstream}"
+
 : "${CHECKPORTSCATEGORIESFILE=${BASEDIR}/signals/check_port_categories}"
 
 # periodic/hourly/120.fp_test_master_port_make raises this so that

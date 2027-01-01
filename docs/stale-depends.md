@@ -62,6 +62,10 @@ flowchart TD
         R -- "yes: raise own flag + job_waiting" --> B
         R -- no --> S["Stop; nightly run tries again"]
         A -.-> E
+        PF["portscout_upstream.sh<br/>periodic, daily: fetches, raises flag"]
+        Q -- no --> PL["portscout_upstream_load.sh<br/>batches of 100, see portscout-upstream.md"]
+        PL -- "commit waiting: raise own flag + job_waiting" --> B
+        PF -.-> PL
     end
     Q0 --> B
 
@@ -115,8 +119,9 @@ then runs `job-waiting.pl`. The order matters: a flag raised while
 - **Regular jobs** (`%Jobs_freshports`) run in a loop until none of their
   flags is left. After five passes it reports that it "seems to be looping".
 - **Idle jobs** (`%JobsIdle_freshports`: `refresh-stale-depends.sh`,
-  `refresh-generated-pkg-messages.sh` and `recheck-arch-depends.sh`, which has
-  [its own page](arch-depends.md)) run after that loop, at most once each per run,
+  `refresh-generated-pkg-messages.sh`, and two with their own pages,
+  [`recheck-arch-depends.sh`](arch-depends.md) and
+  [`portscout_upstream_load.sh`](portscout-upstream.md)) run after that loop, at most once each per run,
   and only when `incoming` is empty. If commits are waiting, the flag is left
   up and `job_waiting` is raised again, so the job runs once `freshports.sh`
   has loaded them. Because idle jobs sit outside the loop, a job that raises

@@ -3,8 +3,14 @@
 # Copyright (c) 2026 Dan Langille
 #
 # Fetch portscout's list of ports and the newer versions it has found
-# upstream, and load it into port_upstream with portscout_upstream.pl,
-# for the port page (#626).
+# upstream, for the port page (#626), and schedule loading it.
+#
+# This only fetches.  The load is portscout_upstream_load.sh, which
+# job-waiting.pl runs when this raises PORTSCOUTUPSTREAMFLAG.  It writes to
+# the database and clears caches, so it must not overlap commit processing:
+# run straight from periodic, it deadlocked with a commit on 2026-12-31, and
+# that commit's ports were not refreshed.  The fetch stays here because it can
+# take many tries, and commits would have to wait for it.
 #
 # Run daily, as freshports, from periodic daily/236.fp_portscout_upstream.
 # By hand:
@@ -17,11 +23,12 @@
 # The last copy which loaded is kept as ${SPOOLINGDIR}/portscout.json.
 # fetch -i asks for the file only if it has changed since that copy was
 # made; fetch gives the copy the server's Last-Modified time, which is what
-# -i sends back.  A new copy goes to a dotfile beside it, and replaces it
-# only once portscout_upstream.pl has accepted and loaded it.
+# -i sends back.  A new copy, once it is complete, is left beside it as
+# .portscout.json.new.  portscout_upstream_load.sh moves that into place once
+# it has been accepted.
 #
-# The load runs even when nothing new was fetched: our own versions change
-# between runs, and a port updated since yesterday has to drop out.
+# The load is scheduled even when nothing new was fetched: our own versions
+# change between runs, and a port updated since yesterday has to drop out.
 #
 
 . /usr/local/etc/freshports/config.sh
@@ -42,6 +49,9 @@ fi
 CURRENT="${SPOOLINGDIR}/portscout.json"
 NEW="${SPOOLINGDIR}/.portscout.json.new"
 
+# Fetched to here, so that NEW is only ever a whole file.
+PARTIAL="${SPOOLINGDIR}/.portscout.json.partial"
+
 #
 # The server often closes the connection part way through: in November
 # 2026, after about 200 KB of 9 MB, most of the time.  fetch says the file
@@ -55,20 +65,20 @@ NEW="${SPOOLINGDIR}/.portscout.json.new"
 #
 PORTSCOUT_FETCH_TRIES=${PORTSCOUT_FETCH_TRIES:-60}
 
-rm -f "$NEW"
+rm -f "$PARTIAL"
 
 if [ -s "$CURRENT" ]
 then
-	$FETCH -q -i "$CURRENT" -o "$NEW" "$PORTSCOUT_URL" 2>/dev/null
+	$FETCH -q -i "$CURRENT" -o "$PARTIAL" "$PORTSCOUT_URL" 2>/dev/null
 else
-	$FETCH -q -o "$NEW" "$PORTSCOUT_URL" 2>/dev/null
+	$FETCH -q -o "$PARTIAL" "$PORTSCOUT_URL" 2>/dev/null
 fi
 FETCHED=$?
 TRIES=1
 
-while [ $FETCHED -ne 0 -a -s "$NEW" -a $TRIES -lt $PORTSCOUT_FETCH_TRIES ]
+while [ $FETCHED -ne 0 -a -s "$PARTIAL" -a $TRIES -lt $PORTSCOUT_FETCH_TRIES ]
 do
-	$FETCH -q -r -o "$NEW" "$PORTSCOUT_URL" 2>/dev/null
+	$FETCH -q -r -o "$PARTIAL" "$PORTSCOUT_URL" 2>/dev/null
 	FETCHED=$?
 	TRIES=$((TRIES + 1))
 done
@@ -80,52 +90,45 @@ done
 if [ $FETCHED -ne 0 ]
 then
 	${LOGGER} -t ${LOGGERTAG} "fetch failed with $FETCHED after $TRIES tries; using the copy from the last run, if any"
-	rm -f "$NEW"
-elif [ -s "$NEW" ]
+	rm -f "$PARTIAL"
+elif [ -s "$PARTIAL" ]
 then
 	${LOGGER} -t ${LOGGERTAG} "fetched in $TRIES tries"
 fi
 
-if [ -s "$NEW" ]
+if [ -s "$PARTIAL" ]
 then
-	FILE="$NEW"
+	mv -f "$PARTIAL" "$NEW" || exit 1
+elif [ -s "$NEW" ]
+then
+	${LOGGER} -t ${LOGGERTAG} "no new copy; the one fetched earlier has yet to be loaded"
 elif [ -s "$CURRENT" ]
 then
-	FILE="$CURRENT"
 	${LOGGER} -t ${LOGGERTAG} "no new copy; loading the one from the last run"
 else
 	${LOGGER} -t ${LOGGERTAG} "FATAL no copy of the portscout data to load"
 	exit 1
 fi
 
-#
-# portscout_upstream.pl finds FreshPorts::config the same way the other
-# scripts do, from where it lives.
-#
-cd ${SCRIPTDIR} || exit 1
+rm -f "$PARTIAL"
 
-/usr/local/bin/perl ./portscout_upstream.pl --filename="$FILE"
-RESULT=$?
-
-if [ $RESULT -eq 0 ]
+#
+# The job's own flag first, so job-waiting.pl finds it when JOBWAITINGFLAG
+# wakes it.
+#
+if ! touch ${PORTSCOUTUPSTREAMFLAG} ${JOBWAITINGFLAG}
 then
-	if [ "$FILE" = "$NEW" ]
-	then
-		mv -f "$NEW" "$CURRENT"
-	fi
-else
-	${LOGGER} -t ${LOGGERTAG} "FATAL portscout_upstream.pl failed with $RESULT; port_upstream is unchanged"
+	${LOGGER} -t ${LOGGERTAG} "FATAL could not raise ${PORTSCOUTUPSTREAMFLAG} and ${JOBWAITINGFLAG}"
+	exit 1
 fi
 
-rm -f "$NEW"
-
 #
-# A failed fetch still loaded yesterday's copy, but say so in the exit
+# After a failed fetch the last copy is still loaded, but say so in the exit
 # status, so periodic reports it.
 #
-if [ $RESULT -eq 0 -a $FETCHED -ne 0 ]
+if [ $FETCHED -ne 0 ]
 then
-	RESULT=1
+	exit 1
 fi
 
-exit $RESULT
+exit 0

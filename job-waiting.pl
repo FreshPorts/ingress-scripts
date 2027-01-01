@@ -73,7 +73,12 @@ my %Jobs_freshports = (
 # recheck-arch-depends.sh is one for the same reason, and because going through
 # every port takes about an hour.
 #
+# portscout_upstream_load.sh does not use the ports tree.  It is one because it
+# compares portscout's results with our versions and clears cached pages, both
+# of which conflict with a commit being loaded.
+#
 my %JobsIdle_freshports = (
+	$FreshPorts::Config::PortscoutUpstreamFlag           => 'portscout_upstream_load.sh',
 	$FreshPorts::Config::RecheckArchDependsFlag          => 'recheck-arch-depends.sh',
 	$FreshPorts::Config::RefreshStaleDependsFlag         => 'refresh-stale-depends.sh',
 	$FreshPorts::Config::RefreshGeneratedPkgMessagesFlag => 'refresh-generated-pkg-messages.sh',

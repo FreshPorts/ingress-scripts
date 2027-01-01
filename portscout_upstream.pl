@@ -3,9 +3,10 @@
 # Copyright (c) 2026 Dan Langille
 #
 # Load portscout's results into port_upstream, for the port page (#626).
-# portscout_upstream.sh fetches the file and runs this; see there.
+# portscout_upstream.sh fetches the file, and portscout_upstream_load.sh runs
+# this; see there.
 #
-#   perl portscout_upstream.pl --filename=FILE [--dry-run]
+#   perl portscout_upstream.pl --filename=FILE [--dry-run] [--yield-to=DIR]
 #
 # The file is a JSON array with one object per port.  The fields used:
 #
@@ -49,6 +50,13 @@
 # --dry-run reads the database but changes nothing; it prints the changes
 # it would have made.
 #
+# --yield-to looks in DIR while comparing and between batches, and stops if
+# anything is there.  DIR is the queue of commits waiting to be loaded.  Also
+# stops if the system goes offline.  The batches done so far are kept; a stop
+# is not a failure, and the exit status is 0.  The line saying so, on standard
+# output, starts with 'portscout_upstream.pl yielding: '.  Run it again to
+# carry on: what was done no longer differs, so only the rest is left.
+#
 
 use strict;
 
@@ -63,6 +71,7 @@ use DBI;
 require Sys::Syslog;
 use FreshPorts::config;
 use FreshPorts::system_status;
+use FreshPorts::utilities;
 
 # portscout's check is older than this: leave the port out
 my $MaxAgeDays = 14;
@@ -77,6 +86,10 @@ my $MinEntries = 20000;
 my $MaxDeleteShare = 0.5;
 my $MinRowsForShare = 100;
 
+# Ports written per transaction.  A commit which arrives waits for the batch
+# in hand.
+my $BatchSize = 100;
+
 # shown in --dry-run, per kind of change
 my $DryRunShow = 20;
 
@@ -84,8 +97,9 @@ my $Pkg = '/usr/sbin/pkg';
 
 my $Filename;
 my $DryRun = 0;
-GetOptions('filename=s' => \$Filename, 'dry-run' => \$DryRun) && defined($Filename)
-	or die "usage: $0 --filename=FILE [--dry-run]\n";
+my $YieldTo;
+GetOptions('filename=s' => \$Filename, 'dry-run' => \$DryRun, 'yield-to=s' => \$YieldTo) && defined($Filename)
+	or die "usage: $0 --filename=FILE [--dry-run] [--yield-to=DIR]\n";
 
 #
 # see if the system is online.
@@ -142,6 +156,43 @@ sub show {
 	my (@fields) = @_;
 
 	return join(' ', map { defined($_) ? $_ : '-' } @fields);
+}
+
+#
+# --yield-to: why this run should stop now, or undef to carry on.
+#
+# An unreadable DIR is a mistake in how this was run, not a reason to stop: it
+# is reported once and then ignored.  As in refresh-listed-ports.pl.
+#
+my $YieldWarned = 0;
+
+sub reason_to_yield {
+	return undef if !defined($YieldTo);
+
+	return "the system is offline: $FreshPorts::Config::Offline exists" if -e $FreshPorts::Config::Offline;
+
+	my $dir;
+	if (!opendir($dir, $YieldTo)) {
+		FreshPorts::Utilities::ReportError('warning', "--yield-to: cannot read $YieldTo: $!; carrying on without yielding", 0) if !$YieldWarned++;
+		return undef;
+	}
+	my $waiting = grep { $_ ne '.' && $_ ne '..' } readdir($dir);
+	closedir($dir);
+
+	return $waiting ? "$waiting waiting in $YieldTo" : undef;
+}
+
+# Stop here, keeping what has been committed.
+sub yield {
+	my ($dbh, $why, $progress) = @_;
+
+	$dbh->rollback();
+	$dbh->disconnect();
+
+	# portscout_upstream_load.sh looks for this line
+	print "portscout_upstream.pl yielding: $why; $progress\n";
+
+	exit 0;
 }
 
 my $Start = time();
@@ -223,10 +274,19 @@ foreach my $entry (@$Entries) {
 		next;
 	}
 
-	(my $compare = $newver) =~ s/^[^0-9]+//;
-	if ($compare eq '' || !newer(portversion($compare), $version)) {
-		$Count{not_newer}++;
-		next;
+	# A row for these same two versions means pkg has already said which is
+	# newer.  Asking runs pkg once per port, thousands of times, and a run
+	# which gave way would ask it all again.
+	my $have = $Have{$port_id};
+	if (!$have || show(@{$have}[0, 1]) ne show($version, $newver)) {
+		my $why = reason_to_yield();
+		yield($dbh, $why, 'still comparing, nothing changed') if defined($why);
+
+		(my $compare = $newver) =~ s/^[^0-9]+//;
+		if ($compare eq '' || !newer(portversion($compare), $version)) {
+			$Count{not_newer}++;
+			next;
+		}
 	}
 
 	$Want{$port_id} = [ $version, $newver, $entry->{newurl}, lc($entry->{maintainer} // ''),
@@ -287,7 +347,9 @@ if ($DryRun) {
 }
 
 #
-# make the changes, all or nothing
+# Make the changes, a batch at a time.  Each batch is one transaction, which
+# also clears the cached pages of the ports in it, so stopping between
+# batches leaves nothing half done.
 #
 my $insert = $dbh->prepare('INSERT INTO port_upstream (port_id, port_version, newver, newurl, maintainer, discovered, checked)
                             VALUES (?, ?, ?, ?, ?, to_timestamp(?), to_timestamp(?))');
@@ -297,33 +359,51 @@ my $update = $dbh->prepare('UPDATE port_upstream
                              WHERE port_id = ?');
 my $delete = $dbh->prepare('DELETE FROM port_upstream WHERE port_id = ?');
 
-foreach my $port_id (@Insert) {
-	$insert->execute($port_id, @{$Want{$port_id}}) or die "could not add port $port_id";
-}
-foreach my $port_id (@Update, @Refresh) {
-	$update->execute(@{$Want{$port_id}}, $port_id) or die "could not change port $port_id";
-}
-foreach my $port_id (@Delete) {
-	$delete->execute($port_id) or die "could not remove port $port_id";
+#
+# Clears the cached pages of every port whose page changes, as
+# process_updating.pl does.  The notify is delivered on commit.
+#
+my $clear = $dbh->prepare('INSERT INTO cache_clearing_ports (port_id, category, port)
+                           SELECT id, category, name
+                             FROM ports_active
+                            WHERE id = ANY(?)
+                               ON CONFLICT DO NOTHING');
+
+# What visitors see goes first; @Refresh changes nothing which is shown.
+my @Work = ((map { [ 'insert',  $_ ] } @Insert),
+            (map { [ 'update',  $_ ] } @Update),
+            (map { [ 'delete',  $_ ] } @Delete),
+            (map { [ 'refresh', $_ ] } @Refresh));
+my $Total = scalar(@Work);
+
+while (@Work) {
+	# before the first batch too: reading the file and comparing takes a while
+	my $why = reason_to_yield();
+	yield($dbh, $why, sprintf('%d of %d changes made', $Total - @Work, $Total)) if defined($why);
+
+	my @changed;
+	foreach my $item (splice(@Work, 0, $BatchSize)) {
+		my ($kind, $port_id) = @$item;
+
+		if ($kind eq 'insert') {
+			$insert->execute($port_id, @{$Want{$port_id}}) or die "could not add port $port_id";
+		} elsif ($kind eq 'delete') {
+			$delete->execute($port_id) or die "could not remove port $port_id";
+		} else {
+			$update->execute(@{$Want{$port_id}}, $port_id) or die "could not change port $port_id";
+		}
+
+		push(@changed, $port_id) if $kind ne 'refresh';
+	}
+
+	if (@changed) {
+		$clear->execute(\@changed) or die 'could not add to cache_clearing_ports';
+		$dbh->do('NOTIFY port_updated') or die 'could not notify port_updated';
+	}
+
+	$dbh->commit() or die 'could not commit';
 }
 
-#
-# Clear the cached pages of every port whose page changes, as
-# process_updating.pl does.  Not @Refresh: nothing it changes is shown.
-# The notify is delivered on commit.
-#
-my @Changed = (@Insert, @Update, @Delete);
-if (@Changed) {
-	$sth = $dbh->prepare('INSERT INTO cache_clearing_ports (port_id, category, port)
-	                      SELECT id, category, name
-	                        FROM ports_active
-	                       WHERE id = ANY(?)
-	                          ON CONFLICT DO NOTHING');
-	$sth->execute(\@Changed) or die 'could not add to cache_clearing_ports';
-	$dbh->do('NOTIFY port_updated') or die 'could not notify port_updated';
-}
-
-$dbh->commit();
 $dbh->disconnect();
 
 $Summary .= sprintf(', %.1f s', time() - $Start);
