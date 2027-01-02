@@ -36,6 +36,9 @@
 # set in config.sh and not in the script.  Empty means do not ping.
 : "${WATCHGOOSE_COMPARE_INDEX=}"
 
+# portscout_upstream_load.sh pings this after a load which worked.  As above.
+: "${WATCHGOOSE_PORTSCOUT_UPSTREAM=}"
+
 # portscout_upstream.sh fetches portscout's results from here, for the
 # newer upstream versions shown on port pages (#626).  Set in config.sh.
 # Empty means do not fetch, and port_upstream is left as it is.

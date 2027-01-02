@@ -12,8 +12,13 @@
 # that commit's ports were not refreshed.  The fetch stays here because it can
 # take many tries, and commits would have to wait for it.
 #
-# Run daily, as freshports, from periodic daily/236.fp_portscout_upstream.
-# By hand:
+# Run daily, as freshports, from /usr/local/etc/cron.d/freshports-portscout:
+#
+#   CRON_TZ=UTC
+#   17 3 * * * freshports /usr/local/libexec/freshports/portscout_upstream.sh
+#
+# Not from periodic, which runs its scripts one at a time: those after this
+# one would have to wait for the fetch.  By hand:
 #
 #   cd /usr/local/libexec/freshports && ./portscout_upstream.sh
 #
@@ -124,7 +129,7 @@ fi
 
 #
 # After a failed fetch the last copy is still loaded, but say so in the exit
-# status, so periodic reports it.
+# status.  cron ignores that; the message logged above is what gets noticed.
 #
 if [ $FETCHED -ne 0 ]
 then

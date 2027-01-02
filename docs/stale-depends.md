@@ -62,7 +62,7 @@ flowchart TD
         R -- "yes: raise own flag + job_waiting" --> B
         R -- no --> S["Stop; nightly run tries again"]
         A -.-> E
-        PF["portscout_upstream.sh<br/>periodic, daily: fetches, raises flag"]
+        PF["portscout_upstream.sh<br/>cron.d, daily: fetches, raises flag"]
         Q -- no --> PL["portscout_upstream_load.sh<br/>batches of 100, see portscout-upstream.md"]
         PL -- "commit waiting: raise own flag + job_waiting" --> B
         PF -.-> PL

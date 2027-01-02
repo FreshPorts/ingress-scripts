@@ -4,22 +4,22 @@ Portscout looks for newer upstream versions of every port. FreshPorts fetches
 its results once a day and keeps the ones which apply in `port_upstream`, for
 the port page (FreshPorts/freshports#626).
 
-Fetching and loading are separate. Fetching can take many tries, so it runs
-from periodic, where nothing waits for it. Loading writes to the database and
+Fetching and loading are separate. Fetching can take many tries, so it has its
+own cron job, where nothing waits for it. Loading writes to the database and
 clears cached pages, so it is an *idle job*: it runs between commits, and gives
 way when one arrives.
 
 | Part | Role |
 |---|---|
-| `daily/236.fp_portscout_upstream` (freshports-periodics) | runs `portscout_upstream.sh` once a day |
+| `/usr/local/etc/cron.d/freshports-portscout` (from Ansible) | runs `portscout_upstream.sh` once a day, at 03:17 UTC |
 | `portscout_upstream.sh` | fetches the file, then raises `PORTSCOUTUPSTREAMFLAG` and `JOBWAITINGFLAG` |
 | `job-waiting.pl` | runs the load once no commit is waiting |
-| `portscout_upstream_load.sh` | runs `portscout_upstream.pl`, and raises the flags again if it gave way |
+| `portscout_upstream_load.sh` | runs `portscout_upstream.pl`, and raises the flags again if it gave way; pings watchgoose when the load is done |
 | `portscout_upstream.pl` | compares the file with the database, and saves what differs, 100 ports at a time |
 
 ```mermaid
 flowchart TD
-    subgraph PERIODIC["periodic daily, as freshports"]
+    subgraph CRON["cron.d, daily, as freshports"]
         A["portscout_upstream.sh<br/>fetch .portscout.json.new, up to 60 tries"] --> FL["raise portscout_upstream<br/>and job_waiting"]
     end
 
@@ -74,13 +74,18 @@ Nothing records where a run stopped. Each run compares the file with
 left. It also reads `ports_active` again, and so sees the versions which the
 commits brought in.
 
-## Why it is not run straight from periodic
+## Why it is not run from periodic
 
-It was, until January 2027. On 2026-12-31 it ran while a commit to four PHP
-ports (1ed5624fc039) was being loaded. Both insert into `cache_clearing_ports`,
+Fetching and loading both were, until January 2027. On 2026-12-31 the load ran
+while a commit to four PHP ports (1ed5624fc039) was being loaded. Both insert into `cache_clearing_ports`,
 each waited for a row the other held, and PostgreSQL ended the commit's
 transaction: `deadlock detected`. The commit was in the database but none of
 its ports were refreshed.
+
+The fetch left periodic for another reason: periodic runs its scripts one at a
+time, so those after it waited for up to 60 tries. Keep
+`fp_portscout_upstream_enable="NO"` in `periodic.conf.local`, or it is fetched
+twice.
 
 ## To run it now
 

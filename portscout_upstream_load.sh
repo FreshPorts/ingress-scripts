@@ -97,6 +97,26 @@ then
 	mv -f "$NEW" "$CURRENT" || fatal "could not move $NEW to $CURRENT"
 fi
 
+#
+# Tell watchgoose the load finished.  On success only, as in
+# compare-index-daily.sh.  Commits wait while this runs, so it gives up sooner
+# than that does: 3 tries, 10 seconds each.  A failed ping is logged but does
+# not fail the run.
+#
+if [ "${WATCHGOOSE_PORTSCOUT_UPSTREAM}x" != 'x' ]
+then
+	ping_ok=no
+	for attempt in 1 2 3
+	do
+		if $FETCH -T 10 -o /dev/null -q "$WATCHGOOSE_PORTSCOUT_UPSTREAM"
+		then
+			ping_ok=yes
+			break
+		fi
+	done
+	[ $ping_ok = yes ] || say warning 'watchgoose ping failed'
+fi
+
 say notice 'has completed'
 
 exit 0
