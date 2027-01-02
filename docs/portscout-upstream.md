@@ -91,10 +91,43 @@ one at a time, never together, is what avoids the deadlock described below.
 
 ## Carrying on after giving way
 
+Processing about 4200 rows (on average) takes about 6 minutes. In order to not
+delay commit processing, the load process postpones itself when it sees a commit
+is ready to process.
+
 Nothing records where a run stopped. Each run compares the file with
 `port_upstream` again, so what was saved no longer differs and only the rest is
 left. It also reads `ports_active` again, and so sees the versions which the
 commits brought in.
+
+### How long a commit waits
+
+FreshPorts checks for new commits every three minutes, but the load does not
+wait for that. It looks in the queue, `incoming`, as it works. If a commit is
+already there, the load does not start. Otherwise, the wait depends on what the
+load is doing when the commit arrives:
+
+| The load is | Looks for commits | The commit waits for |
+|---|---|---|
+| reading the file, `ports_active` and `port_upstream` | not until it is done | the rest of the reading, a few seconds |
+| comparing | before each run of `pkg version -t` | one run, under 0.1 seconds |
+| saving | before each batch | the batch of 100 in hand |
+| pinging watchgoose, at the very end | no | the ping: 3 tries of 10 seconds at worst |
+
+For example, the load starts at 00:00 and a commit arrives right away. The load
+finishes reading, sees the commit before its first comparison, and stops, a few
+seconds after it started. The commit is loaded, with any others waiting, and
+then the load starts again from the top.
+
+Stopping while saving keeps the batches already saved. Stopping while comparing
+keeps nothing, so the comparing must fit between two commits. Ports whose
+versions have not changed since the last load are not compared again, which
+leaves about 350 to 850 on a normal day: 70 seconds or so at most. If
+`port_upstream` is empty, all 4,350 or so are compared. That could take 6
+minutes, and the load keeps starting again until there is a gap that long.
+
+These figures are estimates, from the logs of the version before this one,
+November and December 2026.
 
 ## Why it is not run from periodic
 
