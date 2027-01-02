@@ -67,6 +67,28 @@ port's cached pages. A change to only `newurl` or `checked` does not, so those
 two must not be shown. `checked` changes on nearly every row every day, which is
 most of what a load writes.
 
+### One port, from start to finish
+
+When portscout says there is a newer version upstream, we record that in
+`port_upstream`. Ports with nothing newer have no row. An example, for a port at
+version 2.4:
+
+| Event | Row in `port_upstream` | Port page | Cache needs clearing? |
+|---|---|---|---|
+| Nothing newer upstream | none | no note | no |
+| portscout finds 2.5, and we load its file | inserted: `port_version` 2.4, `newver` 2.5 | "upstream: 2.5" | yes, by the load |
+| Next day, still 2.5 | refreshed: only `checked` changes | same | no, nothing shown has changed |
+| 2.6 comes out | updated: `newver` 2.6 | "upstream: 2.6" | yes, by the load |
+| A commit updates the port to 2.6 | not touched, still 2.4 and 2.6 | no note | yes, by the commit |
+| Next load | deleted | no note | yes, by the load |
+
+Comparing portscout's new data with `port_upstream` is what takes the time,
+mostly in running `pkg version -t` once for each port not already compared.
+Each row which is added or removed, or changes in a way the page shows, means
+that port's cache must be cleared, by adding the port to `cache_clearing_ports`.
+Loading a commit adds ports to that table too. Running the load and the commits
+one at a time, never together, is what avoids the deadlock described below.
+
 ## Carrying on after giving way
 
 Nothing records where a run stopped. Each run compares the file with
